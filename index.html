@@ -1179,11 +1179,12 @@
             }
           }
           if (App.adminToken) {
-            loadStudentRoster();
-            fb.subscribeStudentsFromCloud((cloudStudents) => {
-              mergeStudentsIntoState(cloudStudents);
-            });
+            attachCloudStudentsAndAutoPush();
           }
+        } else if (!status.connected) {
+          App.students.cloudSynced = false;
+          App.students.cloudCount = 0;
+          App.students.cloudNims = [];
         }
         if (
           App.screen === 'HOST_LOBBY' ||
@@ -1248,7 +1249,10 @@
       }
       try {
         const user = await fb.signInWithGoogle();
-        showToast(`Firebase terhubung (${user.email || 'Google'}). Menyinkronkan bank soal Studi Qur\'an ke database...`, 'success');
+        showToast(`Firebase terhubung (${user.email || 'Google'}). Menyinkronkan bank soal & data mahasiswa ke database...`, 'success');
+        if (App.adminToken) {
+          await attachCloudStudentsAndAutoPush();
+        }
       } catch (err) {
         showToast(err && err.message ? err.message : 'Gagal login Google untuk Firebase.', 'error');
       }
@@ -1267,7 +1271,7 @@
           await fb.signInWithGoogle();
         }
         const totalLocalQ = Object.values(packsSnapshot).reduce((acc, p) => acc + (p.questions ? p.questions.length : 0), 0);
-        showToast(`Menyinkronkan ${Object.keys(packsSnapshot).length} paket (${totalLocalQ} soal) ke database Firebase...`, 'info');
+        showToast(`Menyinkronkan ${totalLocalQ} soal & data mahasiswa ke database Firebase...`, 'info');
         const res = await fb.syncAllPacksToDatabase(packsSnapshot);
         Object.keys(packsSnapshot).forEach(packId => {
           if (QUIZ_PACKS[packId]) {
@@ -1275,10 +1279,27 @@
           }
         });
         savePacksToStorage();
-        showToast(`Berhasil! ${res.packCount} paket (${res.questionCount} soal) tersinkron ke database Cloud Firestore.`, 'success');
+
+        // Sekaligus sinkronkan seluruh data mahasiswa lokal/server ke Cloud Firestore
+        await loadStudentRoster();
+        let studentSyncInfo = '';
+        if (App.students.list.length > 0) {
+          const stRes = await fb.bulkUpsertStudentsInCloud(App.students.list);
+          App.students.cloudNims = App.students.list.map(s => s.nim);
+          App.students.cloudCount = App.students.list.length;
+          App.students.cloudSynced = true;
+          App.students.cloudError = '';
+          studentSyncInfo = ` & ${stRes.saved} mahasiswa`;
+        }
+        attachStudentCloudListener();
+
+        showToast(`Berhasil! ${res.questionCount} soal${studentSyncInfo} tersimpan permanen di Cloud Firestore.`, 'success');
         render();
       } catch (err) {
-        showToast(err && err.message ? err.message : 'Gagal menyinkronkan soal ke database.', 'error');
+        const msg = fb && typeof fb.getReadableError === 'function'
+          ? fb.getReadableError(err)
+          : (err && err.message ? err.message : 'Gagal menyinkronkan data ke database.');
+        showToast(msg, 'error');
       }
     }
 
@@ -1297,6 +1318,8 @@
     function renderFirebaseSyncCard() {
       const fb = App.firebase || { connected: false, syncing: false, user: null, error: null };
       const totalLocalQ = Object.values(QUIZ_PACKS).reduce((acc, p) => acc + (p.questions ? p.questions.length : 0), 0);
+      const totalStudents = App.students.list.length;
+      const pendingStudents = getPendingCloudStudentsCount();
       if (fb.connected && fb.user) {
         return `
           <div class="rounded-2xl p-3.5 sm:p-4 bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
@@ -1304,49 +1327,49 @@
               <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shrink-0">☁️</div>
               <div class="min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-xs sm:text-sm font-black text-emerald-900">Bank Soal CBT &amp; Ruang Ujian Aktif di Firebase</span>
-                  ${fb.syncing ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">Menyinkronkan...</span>' : '<span class="px-2 py-0.5 rounded-full bg-emerald-200/80 text-emerald-900 text-[10px] font-extrabold">Tersinkron</span>'}
+                  <span class="text-xs sm:text-sm font-black text-emerald-900">Database Firebase Aktif (Soal &amp; Data Mahasiswa)</span>
+                  ${fb.syncing || App.students.cloudSyncing ? '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">Menyinkronkan...</span>' : pendingStudents > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold">${pendingStudents} mahasiswa belum tersinkron</span>` : '<span class="px-2 py-0.5 rounded-full bg-emerald-200/80 text-emerald-900 text-[10px] font-extrabold">Tersinkron</span>'}
                 </div>
                 <p class="text-[11px] text-emerald-800/85 truncate">
-                  Akun: <strong>${escapeHtml(fb.user.email || fb.user.displayName || 'Admin Google')}</strong> • Bank Soal Terpadu Studi Qur'an (${totalLocalQ} soal) tersinkron ke Cloud Firestore.
+                  Akun: <strong>${escapeHtml(fb.user.email || fb.user.displayName || 'Admin Google')}</strong> • ${totalLocalQ} soal &amp; ${totalStudents} mahasiswa tersimpan di Cloud Firestore.
                 </p>
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <button type="button" onclick="syncAllPacksToDatabaseUI()" ${fb.syncing ? 'disabled' : ''} class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow-sm disabled:opacity-60">
-                ${fb.syncing ? 'Menyinkronkan...' : '⬆️ Sinkronkan Bank Soal'}
+              <button type="button" onclick="syncAllPacksToDatabaseUI()" ${fb.syncing || App.students.cloudSyncing ? 'disabled' : ''} class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow-sm disabled:opacity-60">
+                ${fb.syncing || App.students.cloudSyncing ? 'Menyinkronkan...' : '⬆️ Sinkronkan Soal &amp; Mahasiswa'}
               </button>
               <button type="button" onclick="disconnectFirebaseGoogle()" class="px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs font-bold transition">
                 Putuskan
               </button>
             </div>
           </div>
-          ${fb.error ? `
+          ${fb.error || App.students.cloudError ? `
             <div class="rounded-2xl p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
-              ⚠️ ${escapeHtml(fb.error)}
+              ⚠️ ${escapeHtml(fb.error || App.students.cloudError)}
             </div>
           ` : ''}
         `;
       }
 
       return `
-        <div class="rounded-2xl p-3.5 sm:p-4 bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+        <div class="rounded-2xl p-3.5 sm:p-4 bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shrink-0">☁️</div>
+            <div class="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center text-lg shrink-0">☁️</div>
             <div class="min-w-0">
-              <p class="text-xs sm:text-sm font-black text-emerald-950">Ruang Ujian CBT &amp; Token Otomatis Aktif di Cloud</p>
-              <p class="text-[11px] text-emerald-800/90">
-                Hubungkan akun Google Dosen/Admin untuk menyimpan &amp; menyinkronkan ${totalLocalQ} soal CBT Studi Qur'an ke Cloud Firestore.
+              <p class="text-xs sm:text-sm font-black text-amber-950">Hubungkan Google Firebase untuk Simpan Permanen di Cloud</p>
+              <p class="text-[11px] text-amber-900/90">
+                ${totalStudents > 0 ? `Ada <strong>${totalStudents} data mahasiswa</strong> &amp; ${totalLocalQ} soal yang perlu dihubungkan ke akun Google Admin agar tersimpan permanen di database Firebase saat deploy.` : `Hubungkan akun Google Dosen/Admin agar ${totalLocalQ} soal &amp; data mahasiswa (Excel/NIM) otomatis tersimpan di database Cloud Firestore.`}
               </p>
             </div>
           </div>
-          <button type="button" onclick="syncAllPacksToDatabaseUI()" ${fb.syncing ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow-sm shrink-0 disabled:opacity-60">
-            ${fb.syncing ? 'Menyinkronkan...' : '☁️ Hubungkan &amp; Sinkronkan'}
+          <button type="button" onclick="syncAllPacksToDatabaseUI()" ${fb.syncing ? 'disabled' : ''} class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition shadow-sm shrink-0 disabled:opacity-60">
+            ${fb.syncing ? 'Menyinkronkan...' : '☁️ Hubungkan Google &amp; Simpan ke Firebase'}
           </button>
         </div>
-        ${fb.error ? `
+        ${fb.error || App.students.cloudError ? `
           <div class="rounded-2xl p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
-            ⚠️ ${escapeHtml(fb.error)}
+            ⚠️ ${escapeHtml(fb.error || App.students.cloudError)}
           </div>
         ` : ''}
       `;
@@ -1974,7 +1997,12 @@
         formNim: '',
         formName: '',
         formClass: '',
-        lastImportReport: null
+        lastImportReport: null,
+        cloudSynced: false,
+        cloudSyncing: false,
+        cloudCount: 0,
+        cloudNims: [],
+        cloudError: ''
       },
 
       // State Editor Bank Soal CBT (Dosen / Admin)
@@ -2667,7 +2695,11 @@
       App.screen = 'HOST_LOBBY';
       syncRoomToAll({ cloud: true });
       bindHostFirestorePlayers(App.room.pin);
-      loadStudentRoster();
+      if (App.firebase && App.firebase.connected && App.firebase.user) {
+        attachCloudStudentsAndAutoPush();
+      } else {
+        loadStudentRoster();
+      }
       render();
     }
 
@@ -2778,6 +2810,125 @@
       }
     }
 
+    function getPendingCloudStudentsCount() {
+      const total = Array.isArray(App.students.list) ? App.students.list.length : 0;
+      if (total === 0) return 0;
+      if (!App.firebase || !App.firebase.connected || !App.firebase.user) return total;
+      const cloudSet = new Set(Array.isArray(App.students.cloudNims) ? App.students.cloudNims : []);
+      return App.students.list.filter(s => !cloudSet.has(normalizeNimClient(s.nim))).length;
+    }
+
+    function attachStudentCloudListener() {
+      const fb = window.QuranCbtFirebase;
+      if (!fb || !App.firebase || !App.firebase.connected || !App.firebase.user) return;
+      fb.subscribeStudentsFromCloud(
+        (cloudStudents) => {
+          App.students.cloudNims = cloudStudents.map(s => normalizeNimClient(s.nim)).filter(Boolean);
+          App.students.cloudCount = cloudStudents.length;
+          App.students.cloudSynced = true;
+          App.students.cloudError = '';
+          mergeStudentsIntoState(cloudStudents);
+        },
+        (errMsg) => {
+          App.students.cloudError = errMsg || 'Gagal membaca data mahasiswa dari Firebase.';
+          if (App.screen === 'HOST_STUDENTS' || App.screen === 'HOST_LOBBY') {
+            render();
+          }
+        }
+      );
+    }
+
+    async function attachCloudStudentsAndAutoPush() {
+      await loadStudentRoster();
+      const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(2500);
+      if (!fb || !App.firebase || !App.firebase.connected || !App.firebase.user) return;
+
+      attachStudentCloudListener();
+
+      const cloudSet = new Set(Array.isArray(App.students.cloudNims) ? App.students.cloudNims : []);
+      const missingInCloud = App.students.list.filter(s => !cloudSet.has(normalizeNimClient(s.nim)));
+      if (missingInCloud.length > 0 && !App.students.cloudSyncing) {
+        App.students.cloudSyncing = true;
+        App.students.cloudError = '';
+        if (App.screen === 'HOST_STUDENTS' || App.screen === 'HOST_LOBBY') render();
+        try {
+          const res = await fb.bulkUpsertStudentsInCloud(missingInCloud);
+          const updatedCloudSet = new Set([...cloudSet, ...missingInCloud.map(s => normalizeNimClient(s.nim))]);
+          App.students.cloudNims = Array.from(updatedCloudSet);
+          App.students.cloudCount = updatedCloudSet.size;
+          App.students.cloudSynced = true;
+          App.students.cloudError = '';
+          if (res && res.saved > 0) {
+            showToast(`Otomatis menyimpan ${res.saved} data mahasiswa ke database Firebase!`, 'success');
+          }
+        } catch (err) {
+          App.students.cloudError = typeof fb.getReadableError === 'function'
+            ? fb.getReadableError(err)
+            : (err && err.message ? err.message : 'Gagal menyinkronkan data mahasiswa ke Firebase.');
+        } finally {
+          App.students.cloudSyncing = false;
+          if (App.screen === 'HOST_STUDENTS' || App.screen === 'HOST_LOBBY') render();
+        }
+      }
+    }
+
+    async function syncAllStudentsToCloudUI(promptLogin = true) {
+      SoundFX.click();
+      const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(2500);
+      if (!fb) {
+        showToast('Modul Firebase belum siap, coba sesaat lagi.', 'warn');
+        return false;
+      }
+      App.students.cloudSyncing = true;
+      App.students.cloudError = '';
+      render();
+      try {
+        if (!App.firebase || !App.firebase.connected || !App.firebase.user) {
+          if (!promptLogin) {
+            App.students.cloudSyncing = false;
+            render();
+            return false;
+          }
+          await fb.signInWithGoogle();
+        }
+        await loadStudentRoster();
+        attachStudentCloudListener();
+
+        if (App.students.list.length === 0) {
+          App.students.cloudSynced = true;
+          showToast('Database Firebase terhubung! Silakan upload file Excel atau tambah NIM mahasiswa.', 'success');
+          return true;
+        }
+
+        const res = await fb.bulkUpsertStudentsInCloud(App.students.list);
+        App.students.cloudNims = App.students.list.map(s => normalizeNimClient(s.nim)).filter(Boolean);
+        App.students.cloudCount = App.students.cloudNims.length;
+        App.students.cloudSynced = true;
+        App.students.cloudError = '';
+        if (App.students.lastImportReport) {
+          App.students.lastImportReport = {
+            ...App.students.lastImportReport,
+            savedToCloud: true,
+            cloudError: ''
+          };
+        }
+        SoundFX.correct();
+        showToast(`Berhasil! ${res.saved} data mahasiswa tersimpan permanen di database Cloud Firestore.`, 'success');
+        return true;
+      } catch (err) {
+        const msg = typeof fb.getReadableError === 'function'
+          ? fb.getReadableError(err)
+          : (err && err.message ? err.message : 'Gagal menyimpan data mahasiswa ke Firebase.');
+        App.students.cloudError = msg;
+        SoundFX.wrong();
+        showToast(msg, 'error');
+        return false;
+      } finally {
+        App.students.cloudSyncing = false;
+        render();
+      }
+    }
+
     async function loadStudentRoster() {
       App.students.loading = true;
       const localList = loadStudentsFromLocal();
@@ -2820,6 +2971,9 @@
         try {
           const cloudList = await fb.listStudentsFromCloud();
           if (Array.isArray(cloudList)) {
+            App.students.cloudNims = cloudList.map(s => normalizeNimClient(s.nim)).filter(Boolean);
+            App.students.cloudCount = cloudList.length;
+            App.students.cloudSynced = true;
             cloudList.forEach(s => {
               const nim = normalizeNimClient(s && s.nim);
               const item = normalizeStudentRosterItem(s, map.get(nim) || null);
@@ -2846,7 +3000,11 @@
       App.students.lastImportReport = null;
       App.screen = 'HOST_STUDENTS';
       render();
-      loadStudentRoster();
+      if (App.firebase && App.firebase.connected && App.firebase.user) {
+        attachCloudStudentsAndAutoPush();
+      } else {
+        loadStudentRoster();
+      }
     }
 
     function hostCloseStudents() {
@@ -2956,10 +3114,25 @@
 
       // 3. Sinkronkan ke Cloud Firestore jika Google Admin terhubung
       const fb = window.QuranCbtFirebase;
-      if (fb && App.firebase && App.firebase.connected) {
-        fb.upsertStudentInCloud(record).catch((err) => {
-          console.warn('Gagal sinkron mahasiswa ke Cloud:', err);
-        });
+      let savedToCloud = false;
+      let cloudErrMsg = '';
+      if (fb && App.firebase && App.firebase.connected && App.firebase.user) {
+        try {
+          savedToCloud = await fb.upsertStudentInCloud(record);
+          if (savedToCloud) {
+            const nextSet = new Set(Array.isArray(App.students.cloudNims) ? App.students.cloudNims : []);
+            nextSet.add(nim);
+            App.students.cloudNims = Array.from(nextSet);
+            App.students.cloudCount = nextSet.size;
+            App.students.cloudSynced = true;
+            App.students.cloudError = '';
+          }
+        } catch (err) {
+          cloudErrMsg = typeof fb.getReadableError === 'function'
+            ? fb.getReadableError(err)
+            : (err && err.message ? err.message : 'Gagal menyimpan mahasiswa ke Firebase.');
+          App.students.cloudError = cloudErrMsg;
+        }
       }
 
       const wasEdit = Boolean(App.students.editingNim);
@@ -2967,8 +3140,16 @@
       App.students.formNim = '';
       App.students.formName = '';
       App.students.formClass = '';
-      SoundFX.correct();
-      showToast(wasEdit ? `Data mahasiswa NIM ${nim} diperbarui.` : `Mahasiswa ${name} (${nim}) berhasil ditambahkan.`, 'success');
+      if (cloudErrMsg) {
+        SoundFX.wrong();
+        showToast(`Tersimpan lokal, namun gagal ke Firebase: ${cloudErrMsg}`, 'error');
+      } else if (savedToCloud) {
+        SoundFX.correct();
+        showToast(wasEdit ? `Data mahasiswa NIM ${nim} diperbarui di Firebase.` : `Mahasiswa ${name} (${nim}) tersimpan permanen di database Firebase.`, 'success');
+      } else {
+        SoundFX.click();
+        showToast(`Mahasiswa ${name} (${nim}) tersimpan lokal. Klik "Hubungkan Google & Simpan ke Firebase" agar tersimpan di database cloud.`, 'warn');
+      }
       render();
     }
 
@@ -3355,9 +3536,25 @@
 
         saveStudentsToLocal(App.students.list);
 
-        // 2. Sinkronkan ke Cloud Firestore jika Google Admin terhubung
-        if (App.firebase && App.firebase.connected) {
-          await fb.bulkUpsertStudentsInCloud(parsed.students);
+        // 2. Sinkronkan langsung ke Cloud Firestore jika Google Admin terhubung
+        let savedToCloud = false;
+        let cloudError = '';
+        if (App.firebase && App.firebase.connected && App.firebase.user) {
+          try {
+            const cloudRes = await fb.bulkUpsertStudentsInCloud(parsed.students);
+            savedToCloud = Boolean(cloudRes && cloudRes.saved > 0);
+            const nextSet = new Set(Array.isArray(App.students.cloudNims) ? App.students.cloudNims : []);
+            parsed.students.forEach(s => nextSet.add(normalizeNimClient(s.nim)));
+            App.students.cloudNims = Array.from(nextSet);
+            App.students.cloudCount = nextSet.size;
+            App.students.cloudSynced = true;
+            App.students.cloudError = '';
+          } catch (cloudErr) {
+            cloudError = typeof fb.getReadableError === 'function'
+              ? fb.getReadableError(cloudErr)
+              : (cloudErr && cloudErr.message ? cloudErr.message : 'Gagal menyimpan data mahasiswa ke Firebase.');
+            App.students.cloudError = cloudError;
+          }
         }
 
         App.students.lastImportReport = {
@@ -3365,10 +3562,20 @@
           totalParsed: parsed.students.length,
           added,
           updated,
-          skipped: parsed.skipped || 0
+          skipped: parsed.skipped || 0,
+          savedToCloud,
+          cloudError
         };
-        SoundFX.correct();
-        showToast(`Berhasil mengimpor ${parsed.students.length} mahasiswa dari ${file.name}!`, 'success');
+        if (savedToCloud) {
+          SoundFX.correct();
+          showToast(`Berhasil! ${parsed.students.length} mahasiswa dari ${file.name} tersimpan permanen di database Firebase.`, 'success');
+        } else if (cloudError) {
+          SoundFX.wrong();
+          showToast(`File terbaca (${parsed.students.length} mahasiswa), namun gagal simpan ke Firebase: ${cloudError}`, 'error');
+        } else {
+          SoundFX.click();
+          showToast(`${parsed.students.length} mahasiswa terbaca secara lokal. Klik tombol "Hubungkan Google & Simpan ke Firebase" agar tersimpan permanen di database.`, 'warn');
+        }
       } catch (err) {
         SoundFX.wrong();
         showToast(err && err.message ? err.message : 'Gagal membaca file Excel. Pastikan format .xlsx, .xls, atau .csv.', 'error');
@@ -6567,6 +6774,75 @@
       `).join('');
     }
 
+    function renderStudentFirebaseBanner() {
+      const fb = App.firebase || { connected: false, syncing: false, user: null, error: null };
+      const totalLocal = App.students.list.length;
+      const pendingCount = getPendingCloudStudentsCount();
+      const cloudCount = App.students.cloudCount || 0;
+      const busy = Boolean(fb.syncing || App.students.cloudSyncing);
+      const errMsg = App.students.cloudError || fb.error || '';
+
+      if (fb.connected && fb.user) {
+        const allSynced = pendingCount === 0;
+        return `
+          <div class="rounded-3xl p-4 sm:p-5 ${allSynced ? 'bg-emerald-50 border border-emerald-200' : 'bg-amber-50 border border-amber-300'} flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-start gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl ${allSynced ? 'bg-emerald-600' : 'bg-amber-600'} text-white flex items-center justify-center text-lg shrink-0">☁️</div>
+              <div class="min-w-0 space-y-0.5">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <p class="text-xs sm:text-sm font-black ${allSynced ? 'text-emerald-950' : 'text-amber-950'}">
+                    ${allSynced ? 'Data Mahasiswa Tersimpan di Database Firebase' : `${pendingCount} Data Mahasiswa Belum Disimpan ke Firebase`}
+                  </p>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${allSynced ? 'bg-emerald-200/80 text-emerald-900' : 'bg-amber-200 text-amber-900'}">
+                    ${cloudCount} di Cloud · ${totalLocal} Total
+                  </span>
+                </div>
+                <p class="text-[11px] sm:text-xs ${allSynced ? 'text-emerald-800' : 'text-amber-900'}">
+                  Terhubung sebagai <strong>${escapeHtml(fb.user.email || fb.user.displayName || 'Admin Google')}</strong>. ${allSynced ? 'Setiap upload Excel atau input manual otomatis tersimpan permanen di Cloud Firestore dan tersedia saat deploy.' : 'Klik tombol di kanan untuk segera mendorong seluruh data lokal ke Cloud Firestore.'}
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button type="button" onclick="syncAllStudentsToCloudUI(true)" ${busy ? 'disabled' : ''}
+                class="min-h-[40px] px-4 py-2 rounded-xl ${allSynced ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'} text-white text-xs font-extrabold transition shadow-sm disabled:opacity-60 whitespace-nowrap">
+                ${busy ? 'Menyimpan ke Firebase...' : `⬆️ Simpan Semua (${totalLocal}) ke Firebase`}
+              </button>
+            </div>
+          </div>
+          ${errMsg ? `
+            <div class="rounded-2xl p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
+              ⚠️ ${escapeHtml(errMsg)}
+            </div>
+          ` : ''}
+        `;
+      }
+
+      return `
+        <div class="rounded-3xl p-4 sm:p-5 bg-amber-50 border-2 border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="flex items-start gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-2xl bg-amber-600 text-white flex items-center justify-center text-lg shrink-0">⚠️</div>
+            <div class="min-w-0 space-y-0.5">
+              <p class="text-xs sm:text-sm font-black text-amber-950">
+                Database Firebase Belum Terhubung ${totalLocal > 0 ? `(${totalLocal} Mahasiswa Baru Tersimpan Lokal)` : ''}
+              </p>
+              <p class="text-[11px] sm:text-xs text-amber-900 leading-relaxed">
+                Agar data mahasiswa yang Anda upload <strong>tersimpan permanen di database Firebase</strong> dan langsung terbaca saat aplikasi sudah deploy di semua perangkat, hubungkan akun Google Admin (<strong>sdalrasyid24@gmail.com</strong>) terlebih dahulu.
+              </p>
+            </div>
+          </div>
+          <button type="button" onclick="syncAllStudentsToCloudUI(true)" ${busy ? 'disabled' : ''}
+            class="btn-3d min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-black shadow-[0_3px_0_#b45309] transition shrink-0 disabled:opacity-60 whitespace-nowrap">
+            ${busy ? 'Menghubungkan &amp; Menyimpan...' : totalLocal > 0 ? `☁️ Hubungkan Google &amp; Simpan ${totalLocal} Mahasiswa ke Firebase` : '☁️ Hubungkan Google Firebase'}
+          </button>
+        </div>
+        ${errMsg ? `
+          <div class="rounded-2xl p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
+            ⚠️ ${escapeHtml(errMsg)}
+          </div>
+        ` : ''}
+      `;
+    }
+
     function renderHostStudents() {
       const filtered = getFilteredStudentList();
       const isEditing = Boolean(App.students.editingNim);
@@ -6604,6 +6880,9 @@
             </div>
           </div>
 
+          <!-- Status Sinkronisasi Database Firebase -->
+          ${renderStudentFirebaseBanner()}
+
           <!-- 2 Kolom: Upload Excel + Input Manual -->
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
             <!-- Upload File Excel (.xlsx, .xls, .csv) -->
@@ -6620,7 +6899,7 @@
                   class="block rounded-2xl border-2 border-dashed border-teal-300 bg-teal-50/50 hover:bg-teal-50 transition p-6 text-center cursor-pointer">
                   <input id="student-excel-input" type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="hostHandleStudentExcelUpload(event)" />
                   <p class="text-sm font-extrabold text-teal-900">
-                    ${App.students.importing ? 'Sedang memproses file Excel...' : 'Klik untuk Memilih File Excel (.xlsx / .xls / .csv)'}
+                    ${App.students.importing ? 'Sedang memproses &amp; menyimpan file Excel...' : 'Klik untuk Memilih File Excel (.xlsx / .xls / .csv)'}
                   </p>
                   <p class="text-xs text-teal-700 mt-1">
                     Data dengan NIM yang sama akan otomatis diperbarui (tanpa duplikat).
@@ -6628,11 +6907,22 @@
                 </label>
 
                 ${report ? `
-                  <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-0.5">
-                    <p class="font-extrabold">Impor selesai: ${escapeHtml(report.fileName)}</p>
-                    <p class="tabular-nums">
-                      <strong>${report.totalParsed}</strong> data diproses (${report.added} baru, ${report.updated} diperbarui${report.skipped > 0 ? `, ${report.skipped} baris dilewati` : ''}).
-                    </p>
+                  <div class="p-3.5 rounded-2xl ${report.savedToCloud ? 'bg-emerald-50 border border-emerald-200 text-emerald-900' : 'bg-amber-50 border border-amber-300 text-amber-950'} text-xs space-y-2">
+                    <div class="space-y-0.5">
+                      <p class="font-extrabold">
+                        ${report.savedToCloud ? '☁️ Tersimpan di Database Firebase:' : '⚠️ Terbaca Lokal (Belum Masuk Firebase):'} ${escapeHtml(report.fileName)}
+                      </p>
+                      <p class="tabular-nums">
+                        <strong>${report.totalParsed}</strong> data diproses (${report.added} baru, ${report.updated} diperbarui${report.skipped > 0 ? `, ${report.skipped} baris dilewati` : ''}).
+                      </p>
+                      ${report.cloudError ? `<p class="text-rose-700 font-bold">Kendala Cloud: ${escapeHtml(report.cloudError)}</p>` : ''}
+                    </div>
+                    ${!report.savedToCloud ? `
+                      <button type="button" onclick="syncAllStudentsToCloudUI(true)"
+                        class="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs transition">
+                        ☁️ Hubungkan Google &amp; Simpan ${App.students.list.length} Mahasiswa ke Firebase Sekarang
+                      </button>
+                    ` : ''}
                   </div>
                 ` : ''}
               </div>

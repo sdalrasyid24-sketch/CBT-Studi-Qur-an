@@ -1987,6 +1987,10 @@ class QuranCbtFirebaseBridge {
     }
   }
 
+  getReadableError(err: unknown): string {
+    return extractReadableError(err);
+  }
+
   async listStudentsFromCloud(): Promise<StudentRosterRecord[] | null> {
     const user = auth.currentUser;
     if (!user) return null;
@@ -2009,12 +2013,35 @@ class QuranCbtFirebaseBridge {
         })
         .sort((a, b) => a.nim.localeCompare(b.nim));
     } catch (error) {
-      console.warn('Firestore list students warning:', pathStr, error);
-      return null;
+      try {
+        const ownedQ = query(collection(db, 'students'), where('ownerId', '==', sanitizeId(user.uid, 128, 'admin')));
+        const snap = await getDocs(ownedQ);
+        return snap.docs
+          .map((d) => {
+            const data = d.data() as Record<string, unknown>;
+            return {
+              nim: typeof data.nim === 'string' ? data.nim : d.id,
+              name: typeof data.name === 'string' ? data.name : '',
+              className: typeof data.className === 'string' ? data.className : '',
+              locked: Boolean(data.locked),
+              lockedAt: typeof data.lockedAt === 'number' ? data.lockedAt : 0,
+              lockReason: typeof data.lockReason === 'string' ? data.lockReason : '',
+              violationCount: typeof data.violationCount === 'number' ? data.violationCount : 0,
+              lockedPin: typeof data.lockedPin === 'string' ? data.lockedPin : '',
+            };
+          })
+          .sort((a, b) => a.nim.localeCompare(b.nim));
+      } catch (fallbackErr) {
+        console.warn('Firestore list students warning:', pathStr, error, fallbackErr);
+        return null;
+      }
     }
   }
 
-  subscribeStudentsFromCloud(onChanged: (students: StudentRosterRecord[]) => void): void {
+  subscribeStudentsFromCloud(
+    onChanged: (students: StudentRosterRecord[]) => void,
+    onError?: (message: string) => void
+  ): void {
     this.stopStudentListener();
     const user = auth.currentUser;
     if (!user) return;
@@ -2041,6 +2068,7 @@ class QuranCbtFirebaseBridge {
       },
       (error) => {
         console.warn('Firestore students listener warning:', error);
+        if (onError) onError(extractReadableError(error));
       }
     );
   }
@@ -2084,17 +2112,27 @@ class QuranCbtFirebaseBridge {
     }
   }
 
-  async bulkUpsertStudentsInCloud(records: StudentRosterRecord[]): Promise<boolean> {
+  async bulkUpsertStudentsInCloud(
+    records: StudentRosterRecord[]
+  ): Promise<{ saved: number; created: number; updated: number }> {
     const user = auth.currentUser;
-    if (!user) return false;
-    const valid = records
-      .map((r) => ({
-        nim: normalizeNim(r.nim),
-        name: clampString(r.name, 80, ''),
-        className: clampString(r.className ?? '', 60, ''),
-      }))
-      .filter((r) => NIM_VALID_REGEX.test(r.nim) && r.name.length > 0);
-    if (valid.length === 0) return false;
+    if (!user) {
+      throw new Error('Akun Google Firebase belum terhubung.');
+    }
+
+    const dedupMap = new Map<string, { nim: string; name: string; className: string }>();
+    for (const r of records) {
+      const nim = normalizeNim(r.nim);
+      const name = clampString(r.name, 80, '');
+      const className = clampString(r.className ?? '', 60, '');
+      if (NIM_VALID_REGEX.test(nim) && name.length > 0) {
+        dedupMap.set(nim, { nim, name, className });
+      }
+    }
+    const valid = Array.from(dedupMap.values());
+    if (valid.length === 0) {
+      return { saved: 0, created: 0, updated: 0 };
+    }
 
     const ownerId = sanitizeId(user.uid, 128, 'admin');
     const existingSet = new Set<string>();
@@ -2102,9 +2140,18 @@ class QuranCbtFirebaseBridge {
       const snap = await getDocs(collection(db, 'students'));
       snap.docs.forEach((d) => existingSet.add(d.id));
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, 'students');
+      try {
+        const ownedSnap = await getDocs(
+          query(collection(db, 'students'), where('ownerId', '==', ownerId))
+        );
+        ownedSnap.docs.forEach((d) => existingSet.add(d.id));
+      } catch {
+        handleFirestoreError(error, OperationType.LIST, 'students');
+      }
     }
 
+    let created = 0;
+    let updated = 0;
     const CHUNK = 400;
     for (let i = 0; i < valid.length; i += CHUNK) {
       const slice = valid.slice(i, i + CHUNK);
@@ -2117,6 +2164,7 @@ class QuranCbtFirebaseBridge {
             className: item.className,
             updatedAt: serverTimestamp(),
           });
+          updated++;
         } else {
           batch.set(ref, {
             nim: item.nim,
@@ -2132,6 +2180,7 @@ class QuranCbtFirebaseBridge {
             updatedAt: serverTimestamp(),
           });
           existingSet.add(item.nim);
+          created++;
         }
       }
       try {
@@ -2140,7 +2189,7 @@ class QuranCbtFirebaseBridge {
         handleFirestoreError(error, OperationType.WRITE, 'students');
       }
     }
-    return true;
+    return { saved: created + updated, created, updated };
   }
 
   async deleteStudentInCloud(rawNim: string): Promise<boolean> {
