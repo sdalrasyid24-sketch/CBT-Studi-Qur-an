@@ -316,7 +316,7 @@ service cloud.firestore {
         data.proof is string &&
         data.proof.size() == 64 &&
         data.proof.matches('^[0-9A-F]{64}$') &&
-        data.proof == hashing.sha256(data.nonce + ':' + data.hostKey).toHexString() &&
+        data.proof == hashing.sha256(data.nonce + ':' + data.hostKey).toHexString().upper() &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -643,7 +643,7 @@ service cloud.firestore {
           incoming().hostKey == existing().hostKey &&
           incoming().createdAt == existing().createdAt &&
           incoming().nonce != existing().nonce &&
-          incoming().proof == hashing.sha256(incoming().nonce + ':' + existing().hostKey).toHexString() &&
+          incoming().proof == hashing.sha256(incoming().nonce + ':' + existing().hostKey).toHexString().upper() &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'nonce', 'proof', 'updatedAt'

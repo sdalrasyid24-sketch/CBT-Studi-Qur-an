@@ -1561,9 +1561,14 @@ class QuranCbtFirebaseBridge {
     if (!PIN_CLEAN_REGEX.test(pin)) return;
     const safeId = sanitizeId(player.id, 64, 'p');
     const pPath = `liveRooms/${pin}/players/${safeId}`;
+    const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
     try {
+      const existing = await getDoc(pRef);
+      if (existing.exists()) {
+        return;
+      }
       await setDoc(
-        doc(db, 'liveRooms', pin, 'players', safeId),
+        pRef,
         buildLivePlayerCreatePayload(pin, { ...player, isBot: false })
       );
     } catch (error) {
@@ -1580,70 +1585,78 @@ class QuranCbtFirebaseBridge {
 
     return this.enqueueLiveWrite(async () => {
       const colPath = `liveRooms/${pin}/questions`;
+      const CHUNK_SIZE = 25;
       try {
-        // Bersihkan dokumen soal lama pada PIN yang sama jika sesi diulang
+        // Bersihkan dokumen soal lama pada PIN yang sama jika sesi diulang (dalam batch kecil)
         const existingSnap = await getDocs(
           query(collection(db, 'liveRooms', pin, 'questions'), where('pin', '==', pin))
         );
         if (!existingSnap.empty) {
-          const delBatch = writeBatch(db);
-          const delAuth = await this.attachHostAuthUpdate(delBatch, pin);
-          if (!delAuth) return false;
-          existingSnap.docs.forEach((d) => delBatch.delete(d.ref));
-          await delBatch.commit();
+          const existingDocs = existingSnap.docs;
+          for (let i = 0; i < existingDocs.length; i += CHUNK_SIZE) {
+            const delBatch = writeBatch(db);
+            const delAuth = await this.attachHostAuthUpdate(delBatch, pin);
+            if (!delAuth) return false;
+            existingDocs.slice(i, i + CHUNK_SIZE).forEach((d) => delBatch.delete(d.ref));
+            await delBatch.commit();
+          }
         }
 
         if (safeList.length === 0) return true;
 
-        const batch = writeBatch(db);
-        const authorized = await this.attachHostAuthUpdate(batch, pin);
-        if (!authorized) return false;
+        for (let start = 0; start < safeList.length; start += CHUNK_SIZE) {
+          const slice = safeList.slice(start, start + CHUNK_SIZE);
+          const batch = writeBatch(db);
+          const authorized = await this.attachHostAuthUpdate(batch, pin);
+          if (!authorized) return false;
 
-        safeList.forEach((item, idx) => {
-          const qId = `q_${idx}`;
-          const rawWords = Array.isArray(item.correctOrder)
-            ? item.correctOrder
-            : Array.isArray(item.words)
-              ? item.words
+          slice.forEach((item, offset) => {
+            const idx = start + offset;
+            const qId = `q_${idx}`;
+            const rawWords = Array.isArray(item.correctOrder)
+              ? item.correctOrder
+              : Array.isArray(item.words)
+                ? item.words
+                : [];
+            const qType: QuestionType =
+              item.type === 'tf' || item.type === 'arrange' || item.type === 'isian' || item.type === 'mcq'
+                ? item.type
+                : rawWords.length >= 2
+                  ? 'arrange'
+                  : Array.isArray(item.options) && item.options.length === 2
+                    ? 'tf'
+                    : 'mcq';
+
+            const options = Array.isArray(item.options)
+              ? item.options.map((o) => clampString(o, 200, '')).filter(Boolean).slice(0, 4)
               : [];
-          const qType: QuestionType =
-            item.type === 'tf' || item.type === 'arrange' || item.type === 'mcq' || item.type === 'isian'
-              ? item.type
-              : rawWords.length >= 2
-                ? 'arrange'
-                : Array.isArray(item.options) && item.options.length === 2
-                  ? 'tf'
-                  : 'mcq';
+            const words = rawWords.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12);
+            const shuffledWords = Array.isArray(item.shuffledWords)
+              ? item.shuffledWords.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12)
+              : [];
+            const parsedCorrect = Math.floor(Number(item.correct ?? 0));
+            const correct = parsedCorrect >= 0 && parsedCorrect <= 3 ? parsedCorrect : 0;
 
-          const options = Array.isArray(item.options)
-            ? item.options.map((o) => clampString(o, 200, '')).filter(Boolean).slice(0, 4)
-            : [];
-          const words = rawWords.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12);
-          const shuffledWords = Array.isArray(item.shuffledWords)
-            ? item.shuffledWords.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12)
-            : [];
-          const parsedCorrect = Math.floor(Number(item.correct ?? 0));
-          const correct = parsedCorrect >= 0 && parsedCorrect <= 3 ? parsedCorrect : 0;
-
-          const qRef = doc(db, 'liveRooms', pin, 'questions', qId);
-          batch.set(qRef, {
-            id: qId,
-            pin,
-            orderIndex: idx,
-            type: qType,
-            question: clampString(item.q, 500, `Soal #${idx + 1}`),
-            arabic: clampString(item.arabic ?? '', 500, ''),
-            options,
-            correct,
-            words,
-            shuffledWords,
-            explanation: clampString(item.explanation ?? '', 1000, ''),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
+            const qRef = doc(db, 'liveRooms', pin, 'questions', qId);
+            batch.set(qRef, {
+              id: qId,
+              pin,
+              orderIndex: idx,
+              type: qType,
+              question: clampString(item.q, 500, `Soal #${idx + 1}`),
+              arabic: clampString(item.arabic ?? '', 500, ''),
+              options,
+              correct,
+              words,
+              shuffledWords,
+              explanation: clampString(item.explanation ?? '', 1000, ''),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
           });
-        });
 
-        await batch.commit();
+          await batch.commit();
+        }
         return true;
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, colPath);

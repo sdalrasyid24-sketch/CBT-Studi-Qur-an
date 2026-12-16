@@ -1885,17 +1885,18 @@
       return false;
     }
 
-    function broadcastEvent(type, payload) {
+    function broadcastEvent(type, payload, options = {}) {
       const msg = { type, payload, ts: Date.now() };
       const sentViaWs = sendWsMessage(type, payload);
-      if (
+      const shouldSyncHttp =
         type === 'ROOM_SYNC' &&
         payload &&
         payload.pin &&
         !httpRoomsDisabled &&
         App.adminToken &&
-        (!sentViaWs || payload.phase === 'LOBBY')
-      ) {
+        !options.skipHttp &&
+        (!sentViaWs || payload.phase === 'LOBBY' || payload.phase === 'QUESTION' || payload.phase === 'FINAL');
+      if (shouldSyncHttp) {
         fetch(`/api/rooms/${encodeURIComponent(payload.pin)}/sync`, {
           method: 'POST',
           headers: {
@@ -2229,25 +2230,127 @@
           };
         }
 
-        // Default: Pilihan Ganda (mcq) — acak posisi opsi sambil menjaga jawaban benar
-        const indexed = (item.options || []).map((text, idx) => ({
-          text,
-          isCorrect: idx === item.correct
-        }));
-        for (let i = indexed.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          [indexed[i], indexed[j]] = [indexed[j], indexed[i]];
-        }
+        // Default: Pilihan Ganda (mcq) — simpan urutan kanonis; pengacakan unik dilakukan per mahasiswa
+        const opts = Array.isArray(item.options) ? [...item.options] : [];
+        const safeCorrect = Number(item.correct) >= 0 && Number(item.correct) < opts.length ? Number(item.correct) : 0;
         return {
           type: 'mcq',
           topic: item.topic || '',
           q: item.q,
           arabic: item.arabic || '',
           explanation: item.explanation,
-          options: indexed.map(o => o.text),
-          correct: indexed.findIndex(o => o.isCorrect)
+          options: opts,
+          correct: safeCorrect
         };
       });
+    }
+
+    // PRNG deterministik (cyrb128 + sfc32 dengan warm-up) agar tiap mahasiswa mendapat urutan soal & opsi unik
+    // meskipun NIM hanya berbeda 1 digit, namun tetap konsisten jika halaman direfresh di tengah ujian
+    function createSeededRng(seedStr) {
+      const str = String(seedStr || 'qurancbt');
+      let h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762;
+      for (let i = 0, k; i < str.length; i++) {
+        k = str.charCodeAt(i);
+        h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+        h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+        h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+        h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+      }
+      h1 = Math.imul(h3 ^ (h1 >>> 18), 597399067);
+      h2 = Math.imul(h4 ^ (h2 >>> 22), 2869860233);
+      h3 = Math.imul(h1 ^ (h3 >>> 17), 951274213);
+      h4 = Math.imul(h2 ^ (h4 >>> 19), 2716044179);
+      let a = (h1 ^ h2 ^ h3 ^ h4) >>> 0;
+      let b = (h2 ^ h1) >>> 0;
+      let c = (h3 ^ h1) >>> 0;
+      let d = (h4 ^ h1) >>> 0;
+      const next = function () {
+        a >>>= 0; b >>>= 0; c >>>= 0; d >>>= 0;
+        let t = (a + b) | 0;
+        a = b ^ (b >>> 9);
+        b = (c + (c << 3)) | 0;
+        c = (c << 21) | (c >>> 11);
+        d = (d + 1) | 0;
+        t = (t + d) | 0;
+        c = (c + t) | 0;
+        return (t >>> 0) / 4294967296;
+      };
+      for (let i = 0; i < 15; i++) next();
+      return next;
+    }
+
+    function getStudentShuffleSeed(pinOverride, startOverride) {
+      const pin = String(pinOverride || App.room.pin || App.me.enteredPin || 'room');
+      const startTs = String(startOverride || App.room.questionStartTime || 1);
+      const studentKey = String(App.me.nim || App.me.id || 'student').trim().toUpperCase();
+      return `${pin}_${startTs}::${studentKey}`;
+    }
+
+    function randomizeQuestionsForStudent(rawQuestions, explicitSeed) {
+      if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) return rawQuestions;
+      if (!rawQuestions.every(q => q && q.q)) return rawQuestions;
+
+      const seed = explicitSeed || getStudentShuffleSeed();
+      if (rawQuestions._studentShuffleSeed === seed) {
+        return rawQuestions;
+      }
+
+      const rng = createSeededRng(seed);
+      const positionalOptRegex = /(?:semua\s+(?:jawaban|pilihan|pernyataan)\s+(?:benar|salah)|[a-d]\s+dan\s+[a-d]\s+benar)/i;
+
+      // 1. Salin seluruh soal agar data asli tidak termutasi
+      const cloned = rawQuestions.map((item) => {
+        const qType = getQuestionType(item);
+        const copy = {
+          ...item,
+          type: qType,
+          options: Array.isArray(item.options) ? [...item.options] : [],
+          words: Array.isArray(item.words) ? [...item.words] : [],
+          correctOrder: Array.isArray(item.correctOrder) ? [...item.correctOrder] : (Array.isArray(item.words) ? [...item.words] : []),
+          shuffledWords: Array.isArray(item.shuffledWords) ? [...item.shuffledWords] : []
+        };
+
+        // 2. Acak posisi pilihan A/B/C/D pada soal pilihan ganda (mcq) sambil menjaga kunci jawaban akurat
+        if (qType === 'mcq' && copy.options.length >= 2) {
+          const hasPositionalRef = copy.options.some(opt => positionalOptRegex.test(String(opt || '')));
+          if (!hasPositionalRef) {
+            const origCorrect = Number(copy.correct);
+            const indexed = copy.options.map((text, idx) => ({
+              text,
+              isCorrect: idx === origCorrect
+            }));
+            for (let i = indexed.length - 1; i > 0; i--) {
+              const j = Math.floor(rng() * (i + 1));
+              [indexed[i], indexed[j]] = [indexed[j], indexed[i]];
+            }
+            copy.options = indexed.map(o => o.text);
+            const newCorrectIdx = indexed.findIndex(o => o.isCorrect);
+            copy.correct = newCorrectIdx >= 0 ? newCorrectIdx : 0;
+          }
+        } else if (qType === 'arrange' && copy.correctOrder.length > 1) {
+          const shuffled = [...copy.correctOrder];
+          let tries = 0;
+          do {
+            for (let i = shuffled.length - 1; i > 0; i--) {
+              const j = Math.floor(rng() * (i + 1));
+              [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+            }
+            tries++;
+          } while (shuffled.every((w, idx) => w === copy.correctOrder[idx]) && tries < 8);
+          copy.shuffledWords = shuffled;
+        }
+        return copy;
+      });
+
+      // 3. Acak urutan seluruh 70 soal (Fisher-Yates dengan RNG spesifik mahasiswa)
+      for (let i = cloned.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [cloned[i], cloned[j]] = [cloned[j], cloned[i]];
+      }
+
+      cloned._studentShuffleSeed = seed;
+      return cloned;
     }
 
     function getSortedPlayers(playersList = App.room.players) {
@@ -2300,6 +2403,7 @@
 
     function forceKickPlayerToLanding(reasonMessage) {
       clearTimers();
+      stopStudentRoomFallbackPoll();
       stopConfetti();
       clearPlayerSession();
       if (window.QuranCbtFirebase) {
@@ -2355,13 +2459,29 @@
           const prevPhase = App.room.phase;
           const prevStart = App.room.questionStartTime;
           const prevCount = Array.isArray(App.room.players) ? App.room.players.length : 0;
+          const nextSeed = getStudentShuffleSeed(msg.payload.pin, msg.payload.questionStartTime || 1);
           const existingQuestions = Array.isArray(App.room.questions) ? App.room.questions : [];
+          const existingAlreadyShuffled =
+            existingQuestions.length > 0 &&
+            existingQuestions.every(q => q && q.q) &&
+            existingQuestions._studentShuffleSeed === nextSeed;
           const incomingQuestions = Array.isArray(msg.payload.questions) ? msg.payload.questions : [];
           const hasIncomingFullQ = incomingQuestions.length > 0 && incomingQuestions.every(q => q && q.q);
 
+          let resolvedQuestions;
+          if (existingAlreadyShuffled) {
+            resolvedQuestions = existingQuestions;
+          } else if (hasIncomingFullQ) {
+            resolvedQuestions = msg.payload.phase === 'QUESTION'
+              ? randomizeQuestionsForStudent(incomingQuestions, nextSeed)
+              : incomingQuestions;
+          } else {
+            resolvedQuestions = existingQuestions.length > 0 ? existingQuestions : incomingQuestions;
+          }
+
           App.room = {
             ...msg.payload,
-            questions: hasIncomingFullQ ? incomingQuestions : (existingQuestions.length > 0 ? existingQuestions : incomingQuestions)
+            questions: resolvedQuestions
           };
 
           if (App.screen === 'PLAYER_LOBBY' && App.me.id && Array.isArray(App.room.players)) {
@@ -3915,7 +4035,7 @@
 
         wsTickCounter++;
         if (wsTickCounter % 5 === 0) {
-          broadcastEvent('ROOM_SYNC', App.room);
+          broadcastEvent('ROOM_SYNC', App.room, { skipHttp: true });
         }
 
         if (App.room.timeLeft <= 0) {
@@ -4519,9 +4639,100 @@
       }, 500);
     }
 
+    let studentRoomPollTimer = null;
+
+    function stopStudentRoomFallbackPoll() {
+      if (studentRoomPollTimer) {
+        clearInterval(studentRoomPollTimer);
+        studentRoomPollTimer = null;
+      }
+    }
+
+    function startStudentRoomFallbackPoll(pin) {
+      stopStudentRoomFallbackPoll();
+      if (!pin) return;
+      studentRoomPollTimer = setInterval(async () => {
+        if (App.role !== 'PLAYER' || App.me.enteredPin !== pin) {
+          stopStudentRoomFallbackPoll();
+          return;
+        }
+        // Saat Firestore real-time aktif dan ujian sudah berjalan, cukup andalkan onSnapshot
+        if (App.me.usingFirestore && App.screen !== 'PLAYER_LOBBY') {
+          return;
+        }
+        try {
+          // 1. Cek Cloud Firestore jika sudah tersedia (termasuk jika Host baru selesai publish ke Cloud)
+          const fb = window.QuranCbtFirebase;
+          if (fb && typeof fb.playerLookupRoom === 'function') {
+            const cloudRoom = await fb.playerLookupRoom(pin).catch(() => null);
+            if (cloudRoom && App.role === 'PLAYER' && App.me.enteredPin === pin) {
+              const wasUsingFs = App.me.usingFirestore;
+              if (!wasUsingFs) {
+                App.me.usingFirestore = true;
+                bindStudentFirestoreRoom(pin);
+              }
+              const prevPhase = App.room.phase;
+              const prevStart = App.room.questionStartTime;
+              const shouldApply =
+                cloudRoom.phase !== prevPhase ||
+                cloudRoom.questionStartTime !== prevStart ||
+                (Array.isArray(cloudRoom.players) && cloudRoom.players.length !== (Array.isArray(App.room.players) ? App.room.players.length : 0));
+              if (shouldApply) {
+                const nextSeed = getStudentShuffleSeed(cloudRoom.pin || pin, cloudRoom.questionStartTime || 1);
+                const keptQuestions = Array.isArray(App.room.questions) ? App.room.questions : [];
+                const hasFullQ =
+                  keptQuestions.length > 0 &&
+                  keptQuestions.every(q => q && q.q) &&
+                  keptQuestions._studentShuffleSeed === nextSeed &&
+                  cloudRoom.questionStartTime === prevStart;
+                const cloudHasFullQ = Array.isArray(cloudRoom.questions) && cloudRoom.questions.length > 0 && cloudRoom.questions.every(q => q && q.q);
+                App.room = {
+                  ...cloudRoom,
+                  players: Array.isArray(cloudRoom.players) && cloudRoom.players.length > 0 ? cloudRoom.players : App.room.players,
+                  questions: hasFullQ
+                    ? keptQuestions
+                    : (cloudHasFullQ && cloudRoom.phase === 'QUESTION'
+                        ? randomizeQuestionsForStudent(cloudRoom.questions, nextSeed)
+                        : cloudRoom.questions)
+                };
+                if (App.room.phase === 'QUESTION' && App.room.questionStartTime > 0) {
+                  const elapsed = Math.floor((Date.now() - App.room.questionStartTime) / 1000);
+                  App.room.timeLeft = Math.max(0, App.room.timePerQuestion - elapsed);
+                  startStudentLocalTimer();
+                }
+                syncPlayerScreenWithRoom(prevPhase, prevStart);
+              }
+              return;
+            }
+          }
+
+          // 2. Fallback cek server Express (/api/rooms/:pin) jika tidak memakai Firestore atau WS sempat putus
+          if (!httpRoomsDisabled) {
+            const res = await fetch(`/api/rooms/${encodeURIComponent(pin)}`, {
+              headers: { 'Accept': 'application/json' }
+            });
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (res.status === 404 && ct.includes('application/json')) {
+              if (!App.me.usingFirestore) {
+                forceKickPlayerToLanding('Dosen/Pengawas telah menutup sesi ujian CBT.');
+              }
+              return;
+            }
+            if (res.ok && ct.includes('application/json')) {
+              const data = await res.json();
+              if (data && data.ok && data.room && App.role === 'PLAYER' && App.me.enteredPin === pin) {
+                handleIncomingMessage({ type: 'ROOM_SYNC', payload: data.room });
+              }
+            }
+          }
+        } catch (err) {}
+      }, 2500);
+    }
+
     function bindStudentFirestoreRoom(pin) {
       const fb = window.QuranCbtFirebase;
       if (!fb || !pin) return;
+      let hasConfirmedSelfInCloud = false;
       fb.playerSubscribeRoom(
         pin,
         (cloudRoom) => {
@@ -4529,16 +4740,23 @@
           const prevPhase = App.room.phase;
           const prevStart = App.room.questionStartTime;
           const keptPlayers = Array.isArray(App.room.players) ? App.room.players : [];
+          const nextSeed = getStudentShuffleSeed(cloudRoom.pin || pin, cloudRoom.questionStartTime || 1);
           const keptQuestions = Array.isArray(App.room.questions) ? App.room.questions : [];
           const hasLoadedFullQuestions =
             keptQuestions.length > 0 &&
             keptQuestions.every(q => q && q.q) &&
+            keptQuestions._studentShuffleSeed === nextSeed &&
             cloudRoom.questionStartTime === prevStart;
+          const cloudHasFullQ = Array.isArray(cloudRoom.questions) && cloudRoom.questions.length > 0 && cloudRoom.questions.every(q => q && q.q);
 
           App.room = {
             ...cloudRoom,
             players: keptPlayers,
-            questions: hasLoadedFullQuestions ? keptQuestions : cloudRoom.questions
+            questions: hasLoadedFullQuestions
+              ? keptQuestions
+              : (cloudHasFullQ && cloudRoom.phase === 'QUESTION'
+                  ? randomizeQuestionsForStudent(cloudRoom.questions, nextSeed)
+                  : cloudRoom.questions)
           };
 
           if (App.room.phase === 'QUESTION' && App.room.questionStartTime > 0) {
@@ -4554,9 +4772,12 @@
         },
         (cloudPlayers) => {
           if (App.role !== 'PLAYER' || App.me.enteredPin !== pin) return;
-          const prevHadMe = Array.isArray(App.room.players) && App.room.players.some(p => p.id === App.me.id);
+          const meInCloud = cloudPlayers.some(p => p.id === App.me.id);
+          if (meInCloud) {
+            hasConfirmedSelfInCloud = true;
+          }
           App.room.players = cloudPlayers;
-          if (App.screen === 'PLAYER_LOBBY' && prevHadMe && !cloudPlayers.some(p => p.id === App.me.id)) {
+          if (App.screen === 'PLAYER_LOBBY' && hasConfirmedSelfInCloud && !meInCloud) {
             forceKickPlayerToLanding('Anda dikeluarkan dari ruang tunggu oleh Dosen/Pengawas.');
             return;
           }
@@ -4874,25 +5095,20 @@
         violationCount: 0
       };
 
-      if (viaFirestore) {
-        bindStudentFirestoreRoom(targetPin);
-      } else {
-        sendWsMessage('ROOM_SUBSCRIBE', { pin: targetPin, playerId: App.me.id });
-      }
-
       if (!alreadyInRoom && foundRoom.phase === 'LOBBY') {
         if (!Array.isArray(App.room.players)) App.room.players = [];
         App.room.players.push(fullPlayerObj);
         if (viaFirestore && window.QuranCbtFirebase) {
-          window.QuranCbtFirebase.playerJoinRoom(targetPin, fullPlayerObj).catch(() => {
-            showToast('Gagal mendaftarkan peserta ke lobi. Coba lagi.', 'error');
-          });
-        } else {
-          broadcastEvent('PLAYER_JOIN', {
-            pin: targetPin,
-            player: myPlayerPayload
-          });
+          try {
+            await window.QuranCbtFirebase.playerJoinRoom(targetPin, fullPlayerObj);
+          } catch (joinErr) {
+            showToast('Gagal mendaftarkan peserta ke lobi Cloud. Mencoba jalur alternatif...', 'warn');
+          }
         }
+        broadcastEvent('PLAYER_JOIN', {
+          pin: targetPin,
+          player: myPlayerPayload
+        });
       }
 
       SoundFX.join();
@@ -4920,6 +5136,13 @@
       } else {
         App.screen = 'PLAYER_LOBBY';
       }
+
+      if (viaFirestore) {
+        bindStudentFirestoreRoom(targetPin);
+      }
+      sendWsMessage('ROOM_SUBSCRIBE', { pin: targetPin, playerId: App.me.id });
+      startStudentRoomFallbackPoll(targetPin);
+
       savePlayerSession();
       render();
     }
@@ -5218,6 +5441,7 @@
 
       // 4. Logout otomatis & kembalikan ke halaman login dengan pemberitahuan akun terkunci
       clearTimers();
+      stopStudentRoomFallbackPoll();
       stopConfetti();
       if (window.QuranCbtFirebase) {
         window.QuranCbtFirebase.stopLiveRoomListeners();
@@ -5480,28 +5704,48 @@
     }
 
     async function ensureStudentExamQuestionsLoaded() {
+      const seed = getStudentShuffleSeed();
       const existing = Array.isArray(App.room.questions) ? App.room.questions : [];
       const alreadyFull = existing.length > 0 && existing.every(q => q && q.q);
       if (alreadyFull) {
+        if (existing._studentShuffleSeed !== seed) {
+          App.room.questions = randomizeQuestionsForStudent(existing, seed);
+        }
         App.me.loadingQuestions = false;
+        if (App.screen === 'PLAYER_QUESTION') {
+          render();
+        }
         return;
       }
-      if (!App.me.usingFirestore || !window.QuranCbtFirebase || !App.me.enteredPin) return;
 
       App.me.loadingQuestions = true;
       render();
       try {
-        let fetched = await window.QuranCbtFirebase.playerFetchRoomQuestions(App.me.enteredPin);
-        if ((!fetched || fetched.length === 0) && App.room.phase === 'QUESTION') {
-          // Retry singkat 1x jika snapshot room tiba sepersekian detik sebelum batch soal selesai
-          await new Promise(r => setTimeout(r, 700));
+        let fetched = [];
+        if (App.me.usingFirestore && window.QuranCbtFirebase && App.me.enteredPin) {
           fetched = await window.QuranCbtFirebase.playerFetchRoomQuestions(App.me.enteredPin);
+          if ((!fetched || fetched.length === 0) && App.room.phase === 'QUESTION') {
+            await new Promise(r => setTimeout(r, 700));
+            fetched = await window.QuranCbtFirebase.playerFetchRoomQuestions(App.me.enteredPin);
+          }
         }
         if (Array.isArray(fetched) && fetched.length > 0) {
-          App.room.questions = fetched;
+          App.room.questions = randomizeQuestionsForStudent(fetched, seed);
+        } else {
+          // Fallback ke bank soal terpadu lokal agar mahasiswa tidak tertahan di layar loading
+          const fallbackPackId = QUIZ_PACKS[App.room.packId] ? App.room.packId : 'sq_pack1';
+          const fallbackQs = prepareQuestions(fallbackPackId);
+          if (fallbackQs.length > 0) {
+            App.room.questions = randomizeQuestionsForStudent(fallbackQs, seed);
+          }
         }
       } catch (err) {
-        console.warn('Gagal memuat naskah soal CBT:', err);
+        console.warn('Gagal memuat naskah soal CBT dari Cloud, memakai bank soal bawaan:', err);
+        const fallbackPackId = QUIZ_PACKS[App.room.packId] ? App.room.packId : 'sq_pack1';
+        const fallbackQs = prepareQuestions(fallbackPackId);
+        if (fallbackQs.length > 0) {
+          App.room.questions = randomizeQuestionsForStudent(fallbackQs, seed);
+        }
       } finally {
         App.me.loadingQuestions = false;
         if (App.screen === 'PLAYER_QUESTION') {
@@ -5589,6 +5833,7 @@
             clearPlayerSession();
           }
           clearTimers();
+          stopStudentRoomFallbackPoll();
           stopConfetti();
           if (window.QuranCbtFirebase) {
             window.QuranCbtFirebase.stopLiveRoomListeners();
@@ -8225,7 +8470,7 @@
 
             <div class="flex items-center gap-2 rounded-xl bg-amber-50 border border-amber-200/90 px-3 py-2 text-[11px] sm:text-xs text-amber-900">
               <span class="shrink-0">🛡️</span>
-              <span><strong>Mode Pengawasan Aktif:</strong> Jangan minimize jendela, pindah tab, atau keluar aplikasi. Jika terdeteksi, Anda otomatis logout, jawaban direset, dan akun terkunci hingga direset Dosen.</span>
+              <span><strong>Mode Pengawasan &amp; Soal Acak Aktif:</strong> Urutan soal dan pilihan jawaban diacak unik per mahasiswa. Jangan minimize jendela, pindah tab, atau keluar aplikasi karena akun otomatis logout, jawaban direset, dan terkunci hingga direset Dosen.</span>
             </div>
           </div>
 
@@ -9003,12 +9248,6 @@
         App.me.usingFirestore = viaFirestore;
         resetStudentExamState();
 
-        if (viaFirestore) {
-          bindStudentFirestoreRoom(targetPin);
-        } else {
-          sendWsMessage('ROOM_SUBSCRIBE', { pin: targetPin, playerId: App.me.id });
-        }
-
         if (foundRoom.phase === 'QUESTION') {
           App.screen = 'PLAYER_QUESTION';
           const sessionKey = `${targetPin}_${foundRoom.questionStartTime || 1}`;
@@ -9039,6 +9278,13 @@
         } else {
           App.screen = 'PLAYER_LOBBY';
         }
+
+        if (viaFirestore) {
+          bindStudentFirestoreRoom(targetPin);
+        }
+        sendWsMessage('ROOM_SUBSCRIBE', { pin: targetPin, playerId: App.me.id });
+        startStudentRoomFallbackPoll(targetPin);
+
         savePlayerSession();
         render();
         return true;
