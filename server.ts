@@ -816,13 +816,8 @@ async function startServer() {
         const entry = attachClientToRoom(ws, pin, 'PLAYER', playerId);
         if (entry) {
           sendJson(ws, { type: 'ROOM_SYNC', payload: entry.state, ts: Date.now() });
-        } else {
-          sendJson(ws, {
-            type: 'ROOM_CLOSED',
-            payload: { pin, reason: 'Ruang CBT sudah tidak aktif atau telah ditutup oleh Dosen/Pengawas.' },
-            ts: Date.now(),
-          });
         }
+        // Jangan kirim ROOM_CLOSED jika PIN tidak ada di memori Express karena ruang bisa aktif di Cloud Firestore
         return;
       }
 

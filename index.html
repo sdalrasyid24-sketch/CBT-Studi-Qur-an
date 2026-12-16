@@ -2451,6 +2451,10 @@
       // Jika kita adalah PLAYER, terima update state room & sinyal tutup room dari Host
       if (App.role === 'PLAYER') {
         if ((msg.type === 'ROOM_CLOSED' || msg.type === 'ROOM_CLOSE') && msg.payload && msg.payload.pin === App.me.enteredPin) {
+          // Saat terhubung ke Cloud Firestore, jadikan Firestore sebagai sumber kebenaran status tutup ruang
+          if (App.me.usingFirestore) {
+            return;
+          }
           forceKickPlayerToLanding(msg.payload.reason || 'Dosen/Pengawas telah menutup sesi CBT.');
           return;
         }
@@ -2536,129 +2540,250 @@
     const STORAGE_ADMIN_SESSION_KEY = 'qurancbt_admin_session_v1';
     const STORAGE_HOST_STATE_KEY = 'qurancbt_host_state_v1';
     const STORAGE_PLAYER_SESSION_KEY = 'qurancbt_player_session_v1';
+    const STORAGE_TAB_ROLE_KEY = 'qurancbt_tab_role_v1';
+    const WIN_NAME_SESSION_PREFIX = '__QURANCBT_SESSION_V1__:';
     const SESSION_PERSIST_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
-    function saveAdminSession(token, username) {
+    function readWinSessionBag() {
       try {
-        if (!token) {
-          localStorage.removeItem(STORAGE_ADMIN_SESSION_KEY);
+        const raw = typeof window.name === 'string' ? window.name : '';
+        if (!raw.startsWith(WIN_NAME_SESSION_PREFIX)) return {};
+        const parsed = JSON.parse(raw.slice(WIN_NAME_SESSION_PREFIX.length));
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function writeWinSessionBag(bag) {
+      try {
+        if (!bag || Object.keys(bag).length === 0) {
+          if (typeof window.name === 'string' && window.name.startsWith(WIN_NAME_SESSION_PREFIX)) {
+            window.name = '';
+          }
           return;
         }
-        localStorage.setItem(STORAGE_ADMIN_SESSION_KEY, JSON.stringify({
-          token: String(token),
-          username: String(username || 'admin'),
-          savedAt: Date.now()
-        }));
+        const serialized = WIN_NAME_SESSION_PREFIX + JSON.stringify(bag);
+        if (serialized.length < 180000) {
+          window.name = serialized;
+        }
       } catch (e) {}
+    }
+
+    function setTabRole(role) {
+      try {
+        if (!role) {
+          try { sessionStorage.removeItem(STORAGE_TAB_ROLE_KEY); } catch (e) {}
+          const bag = readWinSessionBag();
+          delete bag[STORAGE_TAB_ROLE_KEY];
+          writeWinSessionBag(bag);
+          return;
+        }
+        try { sessionStorage.setItem(STORAGE_TAB_ROLE_KEY, role); } catch (e) {}
+        const bag = readWinSessionBag();
+        bag[STORAGE_TAB_ROLE_KEY] = role;
+        writeWinSessionBag(bag);
+      } catch (e) {}
+    }
+
+    function getTabRole() {
+      try {
+        const s = sessionStorage.getItem(STORAGE_TAB_ROLE_KEY);
+        if (s === 'HOST' || s === 'PLAYER') return s;
+      } catch (e) {}
+      const bag = readWinSessionBag();
+      if (bag[STORAGE_TAB_ROLE_KEY] === 'HOST' || bag[STORAGE_TAB_ROLE_KEY] === 'PLAYER') {
+        return bag[STORAGE_TAB_ROLE_KEY];
+      }
+      return '';
+    }
+
+    function writeResilientSession(key, valueObj, options = {}) {
+      const serialized = JSON.stringify(valueObj);
+      try { sessionStorage.setItem(key, serialized); } catch (e) {}
+      if (!options.tabOnly) {
+        try { localStorage.setItem(key, serialized); } catch (e) {}
+      }
+      try {
+        const bag = readWinSessionBag();
+        bag[key] = valueObj;
+        writeWinSessionBag(bag);
+      } catch (e) {}
+    }
+
+    function readResilientSession(key) {
+      // Prioritas 1: sessionStorage (terisolasi per tab & tahan refresh)
+      try {
+        const raw = sessionStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      } catch (e) {}
+      // Prioritas 2: window.name (tahan refresh walau localStorage/sessionStorage diblokir iframe/incognito)
+      try {
+        const bag = readWinSessionBag();
+        if (bag && bag[key] && typeof bag[key] === 'object') {
+          return bag[key];
+        }
+      } catch (e) {}
+      // Prioritas 3: localStorage (cadangan lintas tab/buka ulang)
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function removeResilientSession(key, options = {}) {
+      try { sessionStorage.removeItem(key); } catch (e) {}
+      if (!options.tabOnly) {
+        try { localStorage.removeItem(key); } catch (e) {}
+      }
+      try {
+        const bag = readWinSessionBag();
+        if (bag && Object.prototype.hasOwnProperty.call(bag, key)) {
+          delete bag[key];
+          writeWinSessionBag(bag);
+        }
+      } catch (e) {}
+    }
+
+    function saveAdminSession(token, username) {
+      if (!token) {
+        clearAdminSession();
+        return;
+      }
+      setTabRole('HOST');
+      writeResilientSession(STORAGE_ADMIN_SESSION_KEY, {
+        token: String(token),
+        username: String(username || 'admin'),
+        savedAt: Date.now()
+      });
     }
 
     function loadAdminSession() {
-      try {
-        const raw = localStorage.getItem(STORAGE_ADMIN_SESSION_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed || !parsed.token) return null;
-        if (parsed.savedAt && (Date.now() - Number(parsed.savedAt)) > SESSION_PERSIST_MAX_AGE_MS) {
-          localStorage.removeItem(STORAGE_ADMIN_SESSION_KEY);
-          return null;
-        }
-        return parsed;
-      } catch (e) {
+      const parsed = readResilientSession(STORAGE_ADMIN_SESSION_KEY);
+      if (!parsed || !parsed.token) return null;
+      if (parsed.savedAt && (Date.now() - Number(parsed.savedAt)) > SESSION_PERSIST_MAX_AGE_MS) {
+        clearAdminSession();
         return null;
       }
+      return parsed;
     }
 
     function clearAdminSession() {
-      try {
-        localStorage.removeItem(STORAGE_ADMIN_SESSION_KEY);
-      } catch (e) {}
+      removeResilientSession(STORAGE_ADMIN_SESSION_KEY);
+      if (getTabRole() === 'HOST') setTabRole('');
     }
 
     function saveHostRoomState() {
-      try {
-        if (App.role !== 'HOST' || !App.adminToken || !App.room || !App.room.pin) return;
-        const allowedScreens = ['HOST_LOBBY', 'HOST_STUDENTS', 'HOST_EDITOR', 'HOST_QUESTION', 'HOST_FINAL'];
-        const screen = allowedScreens.includes(App.screen) ? App.screen : 'HOST_LOBBY';
-        localStorage.setItem(STORAGE_HOST_STATE_KEY, JSON.stringify({
-          screen,
-          room: {
-            pin: App.room.pin,
-            packId: App.room.packId || 'sq_pack1',
-            timePerQuestion: Number(App.room.timePerQuestion) || 3600,
-            phase: App.room.phase || 'LOBBY',
-            currentQIndex: Number(App.room.currentQIndex) || 0,
-            players: Array.isArray(App.room.players) ? App.room.players : [],
-            questionStartTime: Number(App.room.questionStartTime) || 0,
-            timeLeft: Number(App.room.timeLeft) || 0
-          },
-          savedAt: Date.now()
-        }));
-      } catch (e) {}
+      if (App.role !== 'HOST' || !App.adminToken || !App.room || !App.room.pin) return;
+      const allowedScreens = ['HOST_LOBBY', 'HOST_STUDENTS', 'HOST_EDITOR', 'HOST_QUESTION', 'HOST_FINAL'];
+      const screen = allowedScreens.includes(App.screen) ? App.screen : 'HOST_LOBBY';
+      setTabRole('HOST');
+      // Simpan daftar peserta ringkas agar tidak melewati batas penyimpanan iframe
+      const compactPlayers = Array.isArray(App.room.players)
+        ? App.room.players.slice(0, 150).map(p => ({
+            id: p.id,
+            name: p.name,
+            nim: p.nim || '',
+            className: p.className || '',
+            avatar: p.avatar || AVATARS[0],
+            score: Number(p.score) || 0,
+            correctCount: Number(p.correctCount) || 0,
+            isBot: Boolean(p.isBot),
+            answeredCount: Number(p.answeredCount) || 0,
+            submitted: Boolean(p.submitted),
+            submittedAt: Number(p.submittedAt) || 0,
+            locked: Boolean(p.locked),
+            lockedAt: Number(p.lockedAt) || 0,
+            lockReason: p.lockReason || '',
+            violationCount: Number(p.violationCount) || 0
+          }))
+        : [];
+      writeResilientSession(STORAGE_HOST_STATE_KEY, {
+        screen,
+        room: {
+          pin: App.room.pin,
+          packId: App.room.packId || 'sq_pack1',
+          timePerQuestion: Number(App.room.timePerQuestion) || 3600,
+          phase: App.room.phase || 'LOBBY',
+          currentQIndex: Number(App.room.currentQIndex) || 0,
+          players: compactPlayers,
+          questionStartTime: Number(App.room.questionStartTime) || 0,
+          timeLeft: Number(App.room.timeLeft) || 0
+        },
+        savedAt: Date.now()
+      });
     }
 
     function loadHostRoomState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_HOST_STATE_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed || !parsed.room || !/^\d{6}$/.test(String(parsed.room.pin || ''))) return null;
-        if (parsed.savedAt && (Date.now() - Number(parsed.savedAt)) > SESSION_PERSIST_MAX_AGE_MS) {
-          localStorage.removeItem(STORAGE_HOST_STATE_KEY);
-          return null;
-        }
-        return parsed;
-      } catch (e) {
+      const parsed = readResilientSession(STORAGE_HOST_STATE_KEY);
+      if (!parsed || !parsed.room || !/^\d{6}$/.test(String(parsed.room.pin || ''))) return null;
+      if (parsed.savedAt && (Date.now() - Number(parsed.savedAt)) > SESSION_PERSIST_MAX_AGE_MS) {
+        clearHostRoomState();
         return null;
       }
+      return parsed;
     }
 
     function clearHostRoomState() {
-      try {
-        localStorage.removeItem(STORAGE_HOST_STATE_KEY);
-      } catch (e) {}
+      removeResilientSession(STORAGE_HOST_STATE_KEY);
     }
 
     function savePlayerSession() {
-      try {
-        if (App.role !== 'PLAYER' || !App.me || !App.me.nim || !App.me.enteredPin) return;
-        localStorage.setItem(STORAGE_PLAYER_SESSION_KEY, JSON.stringify({
-          id: App.me.id || '',
-          nim: App.me.nim,
-          name: App.me.name || '',
-          className: App.me.className || '',
-          enteredPin: App.me.enteredPin,
-          avatar: App.me.avatar || AVATARS[0],
-          usingFirestore: Boolean(App.me.usingFirestore),
-          screen: App.screen,
-          savedAt: Date.now()
-        }));
-      } catch (e) {}
+      if (App.role !== 'PLAYER' || !App.me || !App.me.nim || !App.me.enteredPin) return;
+      setTabRole('PLAYER');
+      const pack = QUIZ_PACKS[App.room.packId];
+      writeResilientSession(STORAGE_PLAYER_SESSION_KEY, {
+        id: App.me.id || '',
+        nim: App.me.nim,
+        name: App.me.name || '',
+        className: App.me.className || '',
+        enteredPin: App.me.enteredPin,
+        avatar: App.me.avatar || AVATARS[0],
+        usingFirestore: Boolean(App.me.usingFirestore),
+        screen: App.screen,
+        roomSnapshot: {
+          pin: App.room.pin || App.me.enteredPin,
+          packId: App.room.packId || 'sq_pack1',
+          packTitle: App.room.packTitle || (pack ? pack.title : 'CBT Studi Qur\'an'),
+          phase: App.room.phase || 'LOBBY',
+          timePerQuestion: Number(App.room.timePerQuestion) || 3600,
+          questionStartTime: Number(App.room.questionStartTime) || 0,
+          timeLeft: Number(App.room.timeLeft) || 3600,
+          totalQuestions: Number(App.room.totalQuestions) || (Array.isArray(App.room.questions) ? App.room.questions.length : 70)
+        },
+        savedAt: Date.now()
+      });
     }
 
     function loadPlayerSession() {
-      try {
-        const raw = localStorage.getItem(STORAGE_PLAYER_SESSION_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed || !parsed.nim || !/^\d{6}$/.test(String(parsed.enteredPin || ''))) return null;
-        if (parsed.savedAt && (Date.now() - Number(parsed.savedAt)) > SESSION_PERSIST_MAX_AGE_MS) {
-          localStorage.removeItem(STORAGE_PLAYER_SESSION_KEY);
-          return null;
-        }
-        return parsed;
-      } catch (e) {
+      const parsed = readResilientSession(STORAGE_PLAYER_SESSION_KEY);
+      if (!parsed || !parsed.nim || !/^\d{6}$/.test(String(parsed.enteredPin || ''))) return null;
+      if (parsed.savedAt && (Date.now() - Number(parsed.savedAt)) > SESSION_PERSIST_MAX_AGE_MS) {
+        clearPlayerSession();
         return null;
       }
+      return parsed;
     }
 
     function clearPlayerSession() {
-      try {
-        localStorage.removeItem(STORAGE_PLAYER_SESSION_KEY);
-      } catch (e) {}
+      removeResilientSession(STORAGE_PLAYER_SESSION_KEY);
+      if (getTabRole() === 'PLAYER') setTabRole('');
+    }
+
+    function clearTabPlayerSessionOnly() {
+      removeResilientSession(STORAGE_PLAYER_SESSION_KEY, { tabOnly: true });
     }
 
     function persistActiveSessionSnapshot() {
       if (App.role === 'HOST' && App.adminToken && App.room && App.room.pin) {
+        saveAdminSession(App.adminToken, App.adminUsername);
         saveHostRoomState();
       } else if (App.role === 'PLAYER' && App.me && App.me.nim && App.me.enteredPin) {
         savePlayerSession();
@@ -2716,7 +2841,7 @@
         App.adminToken = data.token;
         App.adminUsername = data.username || username;
         saveAdminSession(App.adminToken, App.adminUsername);
-        clearPlayerSession();
+        clearTabPlayerSessionOnly();
         App.loginLoading = false;
         App.loginError = '';
         showToast(`Selamat datang, ${App.adminUsername}!`, 'success');
@@ -5378,9 +5503,29 @@
     }
 
     let isPageUnloading = false;
-    window.addEventListener('beforeunload', () => {
+    let pendingVisibilityViolationTimer = null;
+    let pendingBlurViolationTimer = null;
+
+    function markPageReloading() {
       isPageUnloading = true;
+      if (pendingVisibilityViolationTimer) {
+        clearTimeout(pendingVisibilityViolationTimer);
+        pendingVisibilityViolationTimer = null;
+      }
+      if (pendingBlurViolationTimer) {
+        clearTimeout(pendingBlurViolationTimer);
+        pendingBlurViolationTimer = null;
+      }
       persistActiveSessionSnapshot();
+    }
+
+    window.addEventListener('beforeunload', markPageReloading);
+    window.addEventListener('pagehide', markPageReloading);
+    window.addEventListener('keydown', (e) => {
+      const key = (e.key || '').toLowerCase();
+      if (key === 'f5' || ((e.ctrlKey || e.metaKey) && key === 'r')) {
+        markPageReloading();
+      }
     });
 
     function handleStudentMinimizeViolation(triggerSource = 'visibilitychange') {
@@ -5470,23 +5615,44 @@
     }
 
     // Listener anti-minimize / pindah tab / keluar aplikasi selama ujian CBT berlangsung
-    // (Refresh halaman diabaikan melalui flag isPageUnloading agar tidak terjadi auto-logout palsu)
+    // (Refresh halaman diabaikan melalui flag isPageUnloading + jeda singkat agar klik tombol Reload tidak salah deteksi)
     document.addEventListener('visibilitychange', () => {
+      if (pendingVisibilityViolationTimer) {
+        clearTimeout(pendingVisibilityViolationTimer);
+        pendingVisibilityViolationTimer = null;
+      }
       if (isPageUnloading) return;
       if (document.visibilityState === 'hidden') {
-        handleStudentMinimizeViolation('visibilitychange');
+        pendingVisibilityViolationTimer = setTimeout(() => {
+          pendingVisibilityViolationTimer = null;
+          if (isPageUnloading) return;
+          if (document.visibilityState === 'hidden') {
+            handleStudentMinimizeViolation('visibilitychange');
+          }
+        }, 350);
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      if (pendingBlurViolationTimer) {
+        clearTimeout(pendingBlurViolationTimer);
+        pendingBlurViolationTimer = null;
       }
     });
 
     window.addEventListener('blur', () => {
       if (isPageUnloading) return;
       if (App.role !== 'PLAYER' || App.screen !== 'PLAYER_QUESTION' || App.room.phase !== 'QUESTION' || App.me.submitted) return;
-      setTimeout(() => {
+      if (pendingBlurViolationTimer) {
+        clearTimeout(pendingBlurViolationTimer);
+      }
+      pendingBlurViolationTimer = setTimeout(() => {
+        pendingBlurViolationTimer = null;
         if (isPageUnloading) return;
         if (!document.hasFocus() || document.visibilityState === 'hidden') {
           handleStudentMinimizeViolation('blur');
         }
-      }, 150);
+      }, 1200);
     });
 
     function scheduleStudentProgressSync() {
@@ -9070,22 +9236,26 @@
       initFirebaseBridge();
     });
 
-    async function restorePersistedSession() {
-      // 1. Pulihkan sesi login Dosen (agar refresh tidak auto-logout)
+    function restoreHostFromStorage() {
       const savedAdmin = loadAdminSession();
-      if (savedAdmin && savedAdmin.token) {
-        App.adminToken = savedAdmin.token;
-        App.adminUsername = savedAdmin.username || 'admin';
+      if (!savedAdmin || !savedAdmin.token) return false;
 
-        // Validasi sesi token secara latar belakang tanpa memutus sesi jika offline sesaat
-        fetch('/api/admin/session', {
-          method: 'GET',
-          headers: {
-            'Accept': 'application/json',
-            'Authorization': `Bearer ${savedAdmin.token}`
-          }
-        }).then((res) => {
-          if (res.status === 401) {
+      App.adminToken = savedAdmin.token;
+      App.adminUsername = savedAdmin.username || 'admin';
+      setTabRole('HOST');
+
+      // Validasi sesi token di latar belakang — hanya logout jika server mengembalikan 401 JSON valid
+      fetch('/api/admin/session', {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': `Bearer ${savedAdmin.token}`
+        }
+      }).then(async (res) => {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.status === 401 && ct.includes('application/json')) {
+          const data = await res.json().catch(() => null);
+          if (data && data.ok === false) {
             clearAdminSession();
             clearHostRoomState();
             App.adminToken = null;
@@ -9096,200 +9266,307 @@
             render();
             showToast('Sesi login Dosen telah berakhir. Silakan login kembali.', 'info');
           }
-        }).catch(() => {});
+        }
+      }).catch(() => {});
 
-        const savedHost = loadHostRoomState();
-        if (savedHost && savedHost.room && savedHost.room.pin) {
-          const r = savedHost.room;
-          const packId = QUIZ_PACKS[r.packId] ? r.packId : 'sq_pack1';
-          const questions = prepareQuestions(packId);
-          let computedTimeLeft = Number(r.timeLeft) || Number(r.timePerQuestion) || 3600;
-          if (r.phase === 'QUESTION' && r.questionStartTime > 0) {
-            const elapsed = Math.floor((Date.now() - r.questionStartTime) / 1000);
-            computedTimeLeft = Math.max(0, (Number(r.timePerQuestion) || 3600) - elapsed);
-          }
-          App.role = 'HOST';
-          App.room = {
-            pin: String(r.pin),
-            packId,
-            timePerQuestion: Number(r.timePerQuestion) || 3600,
-            phase: r.phase || 'LOBBY',
-            currentQIndex: Number(r.currentQIndex) || 0,
-            questions,
-            players: Array.isArray(r.players) ? r.players : [],
-            questionStartTime: Number(r.questionStartTime) || 0,
-            timeLeft: computedTimeLeft
-          };
-          App.screen = savedHost.screen || (App.room.phase === 'QUESTION' ? 'HOST_QUESTION' : App.room.phase === 'FINAL' ? 'HOST_FINAL' : 'HOST_LOBBY');
-          render();
+      const savedHost = loadHostRoomState();
+      if (savedHost && savedHost.room && savedHost.room.pin) {
+        const r = savedHost.room;
+        const packId = QUIZ_PACKS[r.packId] ? r.packId : 'sq_pack1';
+        const questions = prepareQuestions(packId);
+        let computedTimeLeft = Number(r.timeLeft) || Number(r.timePerQuestion) || 3600;
+        if (r.phase === 'QUESTION' && r.questionStartTime > 0) {
+          const elapsed = Math.floor((Date.now() - r.questionStartTime) / 1000);
+          computedTimeLeft = Math.max(0, (Number(r.timePerQuestion) || 3600) - elapsed);
+        }
+        App.role = 'HOST';
+        App.room = {
+          pin: String(r.pin),
+          packId,
+          timePerQuestion: Number(r.timePerQuestion) || 3600,
+          phase: r.phase || 'LOBBY',
+          currentQIndex: Number(r.currentQIndex) || 0,
+          questions,
+          players: Array.isArray(r.players) ? r.players : [],
+          questionStartTime: Number(r.questionStartTime) || 0,
+          timeLeft: computedTimeLeft
+        };
+        App.screen = savedHost.screen || (App.room.phase === 'QUESTION' ? 'HOST_QUESTION' : App.room.phase === 'FINAL' ? 'HOST_FINAL' : 'HOST_LOBBY');
+        render();
 
+        // Tunggu modul Firebase siap di latar belakang lalu sambungkan ulang listener peserta & ruang
+        waitForFirebaseBridge(6000).then(() => {
+          if (App.role !== 'HOST' || !App.room.pin) return;
           bindHostFirestorePlayers(App.room.pin);
           if (App.room.phase === 'LOBBY' || App.room.phase === 'QUESTION') {
             syncRoomToAll({ cloud: true });
           }
-          if (App.room.phase === 'QUESTION') {
-            if (App.room.timeLeft <= 0) {
-              hostFinishCbtExam();
-            } else {
-              startHostExamTimer();
-            }
-          }
-          if (App.firebase && App.firebase.connected && App.firebase.user) {
-            attachCloudStudentsAndAutoPush();
+        }).catch(() => {});
+
+        if (App.room.phase === 'LOBBY' || App.room.phase === 'QUESTION') {
+          broadcastEvent('ROOM_SYNC', App.room);
+        }
+        if (App.room.phase === 'QUESTION') {
+          if (App.room.timeLeft <= 0) {
+            hostFinishCbtExam();
           } else {
-            loadStudentRoster();
+            startHostExamTimer();
           }
-          return true;
         }
-
-        // Dosen sudah login tapi belum membuka ruang -> tetap di tab Dosen (terautentikasi)
-        App.landingTab = 'host';
-        App.screen = 'LANDING';
-        render();
-        return true;
-      }
-
-      // 2. Pulihkan sesi login Mahasiswa (agar refresh di lobi/ujian tidak auto-logout)
-      const savedPlayer = loadPlayerSession();
-      if (savedPlayer && savedPlayer.nim && savedPlayer.enteredPin) {
-        const cleanNim = normalizeNimClient(savedPlayer.nim);
-        const targetPin = String(savedPlayer.enteredPin);
-        const studentRecord = await lookupRegisteredStudentByNim(cleanNim);
-
-        if (!studentRecord) {
-          clearPlayerSession();
-          return false;
-        }
-        if (studentRecord.locked === true) {
-          clearPlayerSession();
-          App.me.lockNotice = {
-            nim: studentRecord.nim,
-            name: studentRecord.name,
-            reason: studentRecord.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-            lockedAt: studentRecord.lockedAt || Date.now()
-          };
-          App.screen = 'LANDING';
-          App.landingTab = 'student';
-          render();
-          return true;
-        }
-
-        let foundRoom = null;
-        let viaFirestore = false;
-        const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(2500);
-        if (fb) {
-          try {
-            const cloudRoom = await fb.playerLookupRoom(targetPin);
-            if (cloudRoom) {
-              foundRoom = cloudRoom;
-              viaFirestore = true;
-            }
-          } catch (err) {}
-        }
-        if (!foundRoom && !httpRoomsDisabled) {
-          try {
-            const res = await fetch(`/api/rooms/${encodeURIComponent(targetPin)}`, {
-              headers: { 'Accept': 'application/json' }
-            });
-            const ct = (res.headers.get('content-type') || '').toLowerCase();
-            if (res.ok && ct.includes('application/json')) {
-              const data = await res.json();
-              if (data && data.ok && data.room) foundRoom = data.room;
-            }
-          } catch (err) {}
-        }
-        if (!foundRoom) {
-          try {
-            const raw = localStorage.getItem(STORAGE_ROOM_KEY);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              if (parsed && parsed.pin === targetPin) foundRoom = parsed;
-            }
-          } catch (err) {}
-        }
-
-        if (!foundRoom || foundRoom.phase === 'CLOSED') {
-          clearPlayerSession();
-          return false;
-        }
-
-        const studentPlayerId = savedPlayer.id || ('nim_' + cleanNim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56));
-        const existingRoomPlayer = Array.isArray(foundRoom.players)
-          ? foundRoom.players.find(p => p.id === studentPlayerId)
-          : null;
-
-        if (existingRoomPlayer && existingRoomPlayer.locked) {
-          clearPlayerSession();
-          App.me.lockNotice = {
-            nim: studentRecord.nim,
-            name: studentRecord.name,
-            reason: existingRoomPlayer.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-            lockedAt: existingRoomPlayer.lockedAt || Date.now()
-          };
-          App.screen = 'LANDING';
-          App.landingTab = 'student';
-          render();
-          return true;
-        }
-
-        App.role = 'PLAYER';
-        App.room = foundRoom;
-        App.me.id = studentPlayerId;
-        App.me.enteredPin = targetPin;
-        App.me.nim = studentRecord.nim;
-        App.me.name = studentRecord.name;
-        App.me.className = studentRecord.className || savedPlayer.className || '';
-        if (savedPlayer.avatar && savedPlayer.avatar.id) {
-          App.me.avatar = savedPlayer.avatar;
-        }
-        App.me.loginError = '';
-        App.me.lockNotice = null;
-        App.me.isLockingOut = false;
-        App.me.usingFirestore = viaFirestore;
-        resetStudentExamState();
-
-        if (foundRoom.phase === 'QUESTION') {
-          App.screen = 'PLAYER_QUESTION';
-          const sessionKey = `${targetPin}_${foundRoom.questionStartTime || 1}`;
-          App.me.examSessionKey = sessionKey;
-          App.me.examGuardArmedAt = Date.now();
-          if (existingRoomPlayer && existingRoomPlayer.submitted) {
-            App.me.submitted = true;
-            const totalQ = Math.max(1, foundRoom.totalQuestions || (Array.isArray(foundRoom.questions) ? foundRoom.questions.length : 0));
-            const corr = Number(existingRoomPlayer.correctCount) || 0;
-            App.me.submittedStats = {
-              answeredCount: Number(existingRoomPlayer.answeredCount) || 0,
-              correctCount: corr,
-              totalQ,
-              nilai: Math.round((corr / totalQ) * 100),
-              remainingSec: Number(existingRoomPlayer.answerTimeLeft) || 0
-            };
-          } else {
-            loadStudentExamDraft(sessionKey);
-          }
-          if (foundRoom.questionStartTime > 0) {
-            const elapsed = Math.floor((Date.now() - foundRoom.questionStartTime) / 1000);
-            App.room.timeLeft = Math.max(0, foundRoom.timePerQuestion - elapsed);
-          }
-          ensureStudentExamQuestionsLoaded();
-          startStudentLocalTimer();
-        } else if (foundRoom.phase === 'FINAL') {
-          App.screen = 'PLAYER_FINAL';
+        if (App.firebase && App.firebase.connected && App.firebase.user) {
+          attachCloudStudentsAndAutoPush();
         } else {
-          App.screen = 'PLAYER_LOBBY';
+          loadStudentRoster();
         }
+        return true;
+      }
 
-        if (viaFirestore) {
-          bindStudentFirestoreRoom(targetPin);
-        }
-        sendWsMessage('ROOM_SUBSCRIBE', { pin: targetPin, playerId: App.me.id });
-        startStudentRoomFallbackPoll(targetPin);
+      // Dosen sudah login tapi belum membuka ruang -> tetap di tab Dosen (terautentikasi)
+      App.landingTab = 'host';
+      App.screen = 'LANDING';
+      render();
+      return true;
+    }
 
-        savePlayerSession();
+    async function restorePlayerFromStorage() {
+      const savedPlayer = loadPlayerSession();
+      if (!savedPlayer || !savedPlayer.nim || !savedPlayer.enteredPin) return false;
+
+      const cleanNim = normalizeNimClient(savedPlayer.nim);
+      const targetPin = String(savedPlayer.enteredPin);
+      const studentPlayerId = savedPlayer.id || ('nim_' + cleanNim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56));
+      const snap = savedPlayer.roomSnapshot && typeof savedPlayer.roomSnapshot === 'object'
+        ? savedPlayer.roomSnapshot
+        : null;
+
+      // 1. Cek tanda kunci lokal dulu (jika memang pernah terkunci karena minimize)
+      const localLock = getLocalStudentLock(cleanNim);
+      if (localLock && localLock.locked) {
+        clearPlayerSession();
+        App.me.lockNotice = {
+          nim: cleanNim,
+          name: savedPlayer.name || cleanNim,
+          reason: localLock.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+          lockedAt: localLock.lockedAt || Date.now()
+        };
+        App.screen = 'LANDING';
+        App.landingTab = 'student';
         render();
         return true;
       }
 
+      // 2. Pulihkan tampilan mahasiswa SECARA INSTAN dari snapshot agar tidak berkedip ke halaman login
+      const initialPhase = (snap && snap.phase && snap.phase !== 'CLOSED') ? snap.phase : (savedPlayer.screen === 'PLAYER_QUESTION' ? 'QUESTION' : savedPlayer.screen === 'PLAYER_FINAL' ? 'FINAL' : 'LOBBY');
+      const initialStart = Number(snap && snap.questionStartTime) || 0;
+      const initialDuration = Number(snap && snap.timePerQuestion) || 3600;
+      let initialTimeLeft = Number(snap && snap.timeLeft) || initialDuration;
+      if (initialPhase === 'QUESTION' && initialStart > 0) {
+        initialTimeLeft = Math.max(0, initialDuration - Math.floor((Date.now() - initialStart) / 1000));
+      }
+
+      App.role = 'PLAYER';
+      App.room = {
+        pin: targetPin,
+        packId: (snap && snap.packId) || 'sq_pack1',
+        packTitle: (snap && snap.packTitle) || 'CBT Studi Qur\'an',
+        phase: initialPhase,
+        timePerQuestion: initialDuration,
+        currentQIndex: 0,
+        questions: [],
+        players: [],
+        questionStartTime: initialStart,
+        timeLeft: initialTimeLeft,
+        totalQuestions: Number(snap && snap.totalQuestions) || 70
+      };
+      App.me.id = studentPlayerId;
+      App.me.enteredPin = targetPin;
+      App.me.nim = cleanNim;
+      App.me.name = savedPlayer.name || cleanNim;
+      App.me.className = savedPlayer.className || '';
+      if (savedPlayer.avatar && savedPlayer.avatar.id) {
+        App.me.avatar = savedPlayer.avatar;
+      }
+      App.me.loginError = '';
+      App.me.lockNotice = null;
+      App.me.isLockingOut = false;
+      App.me.usingFirestore = Boolean(savedPlayer.usingFirestore);
+      setTabRole('PLAYER');
+      resetStudentExamState();
+
+      if (initialPhase === 'QUESTION') {
+        App.screen = 'PLAYER_QUESTION';
+        const sessionKey = `${targetPin}_${initialStart || 1}`;
+        App.me.examSessionKey = sessionKey;
+        App.me.examGuardArmedAt = Date.now();
+        loadStudentExamDraft(sessionKey);
+        ensureStudentExamQuestionsLoaded();
+        startStudentLocalTimer();
+      } else if (initialPhase === 'FINAL') {
+        App.screen = 'PLAYER_FINAL';
+      } else {
+        App.screen = 'PLAYER_LOBBY';
+      }
+      render();
+
+      // 3. Sinkronkan ke Cloud Firestore / Express di latar belakang TANPA menghapus sesi jika jaringan lambat
+      (async () => {
+        try {
+          const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(6000);
+          if (App.role !== 'PLAYER' || App.me.enteredPin !== targetPin) return;
+
+          // Verifikasi status kunci NIM di database (hanya logout jika secara eksplisit terkunci)
+          const studentRecord = await lookupRegisteredStudentByNim(cleanNim).catch(() => null);
+          if (App.role !== 'PLAYER' || App.me.enteredPin !== targetPin) return;
+          if (studentRecord && studentRecord.locked === true) {
+            clearPlayerSession();
+            clearTimers();
+            stopStudentRoomFallbackPoll();
+            App.role = null;
+            App.screen = 'LANDING';
+            App.landingTab = 'student';
+            App.me.lockNotice = {
+              nim: studentRecord.nim,
+              name: studentRecord.name,
+              reason: studentRecord.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+              lockedAt: studentRecord.lockedAt || Date.now()
+            };
+            render();
+            return;
+          }
+          if (studentRecord && studentRecord.name) {
+            App.me.name = studentRecord.name;
+            App.me.className = studentRecord.className || App.me.className;
+          }
+
+          let foundRoom = null;
+          let viaFirestore = false;
+          if (fb) {
+            try {
+              const cloudRoom = await fb.playerLookupRoom(targetPin);
+              if (cloudRoom) {
+                foundRoom = cloudRoom;
+                viaFirestore = true;
+              }
+            } catch (err) {}
+          }
+          if (!foundRoom && !httpRoomsDisabled) {
+            try {
+              const res = await fetch(`/api/rooms/${encodeURIComponent(targetPin)}`, {
+                headers: { 'Accept': 'application/json' }
+              });
+              const ct = (res.headers.get('content-type') || '').toLowerCase();
+              if (res.ok && ct.includes('application/json')) {
+                const data = await res.json();
+                if (data && data.ok && data.room) foundRoom = data.room;
+              }
+            } catch (err) {}
+          }
+
+          if (App.role !== 'PLAYER' || App.me.enteredPin !== targetPin) return;
+
+          if (foundRoom && foundRoom.phase === 'CLOSED') {
+            forceKickPlayerToLanding(foundRoom.closeReason || 'Dosen/Pengawas telah menutup sesi ujian CBT.');
+            return;
+          }
+
+          if (foundRoom) {
+            const existingRoomPlayer = Array.isArray(foundRoom.players)
+              ? foundRoom.players.find(p => p.id === studentPlayerId)
+              : null;
+
+            if (existingRoomPlayer && existingRoomPlayer.locked) {
+              clearPlayerSession();
+              clearTimers();
+              stopStudentRoomFallbackPoll();
+              App.role = null;
+              App.screen = 'LANDING';
+              App.landingTab = 'student';
+              App.me.lockNotice = {
+                nim: App.me.nim,
+                name: App.me.name,
+                reason: existingRoomPlayer.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+                lockedAt: existingRoomPlayer.lockedAt || Date.now()
+              };
+              render();
+              return;
+            }
+
+            const prevPhase = App.room.phase;
+            const prevStart = App.room.questionStartTime;
+            const nextSeed = getStudentShuffleSeed(foundRoom.pin || targetPin, foundRoom.questionStartTime || 1);
+            const keptQuestions = Array.isArray(App.room.questions) ? App.room.questions : [];
+            const keepLoadedQ =
+              keptQuestions.length > 0 &&
+              keptQuestions.every(q => q && q.q) &&
+              keptQuestions._studentShuffleSeed === nextSeed &&
+              foundRoom.questionStartTime === prevStart;
+
+            App.me.usingFirestore = viaFirestore;
+            App.room = {
+              ...foundRoom,
+              questions: keepLoadedQ
+                ? keptQuestions
+                : (Array.isArray(foundRoom.questions) && foundRoom.questions.length > 0 && foundRoom.questions.every(q => q && q.q) && foundRoom.phase === 'QUESTION'
+                    ? randomizeQuestionsForStudent(foundRoom.questions, nextSeed)
+                    : foundRoom.questions)
+            };
+
+            if (foundRoom.phase === 'QUESTION' && foundRoom.questionStartTime > 0) {
+              const elapsed = Math.floor((Date.now() - foundRoom.questionStartTime) / 1000);
+              App.room.timeLeft = Math.max(0, foundRoom.timePerQuestion - elapsed);
+            }
+
+            if (existingRoomPlayer && existingRoomPlayer.submitted) {
+              App.me.submitted = true;
+              const totalQ = Math.max(1, foundRoom.totalQuestions || (Array.isArray(App.room.questions) ? App.room.questions.length : 0));
+              const corr = Number(existingRoomPlayer.correctCount) || 0;
+              App.me.submittedStats = {
+                answeredCount: Number(existingRoomPlayer.answeredCount) || 0,
+                correctCount: corr,
+                totalQ,
+                nilai: Math.round((corr / totalQ) * 100),
+                remainingSec: Number(existingRoomPlayer.answerTimeLeft) || 0
+              };
+            }
+
+            syncPlayerScreenWithRoom(prevPhase, prevStart);
+            if (foundRoom.phase === 'QUESTION') {
+              ensureStudentExamQuestionsLoaded();
+            }
+          }
+
+          if (viaFirestore) {
+            bindStudentFirestoreRoom(targetPin);
+          }
+          sendWsMessage('ROOM_SUBSCRIBE', { pin: targetPin, playerId: App.me.id });
+          startStudentRoomFallbackPoll(targetPin);
+          savePlayerSession();
+          render();
+        } catch (err) {
+          // Tetap pertahankan sesi mahasiswa & biarkan fallback poll terus mencoba menyambung
+          startStudentRoomFallbackPoll(targetPin);
+        }
+      })();
+
+      return true;
+    }
+
+    async function restorePersistedSession() {
+      const tabRole = getTabRole();
+      // Hormati peran masing-masing tab agar tab Mahasiswa dan tab Dosen di browser yang sama tidak saling menimpa saat refresh
+      if (tabRole === 'PLAYER') {
+        if (await restorePlayerFromStorage()) return true;
+        if (restoreHostFromStorage()) return true;
+        return false;
+      }
+      if (tabRole === 'HOST') {
+        if (restoreHostFromStorage()) return true;
+        if (await restorePlayerFromStorage()) return true;
+        return false;
+      }
+      // Tab baru tanpa penanda khusus: cek sesi Dosen lalu sesi Mahasiswa
+      if (restoreHostFromStorage()) return true;
+      if (await restorePlayerFromStorage()) return true;
       return false;
     }
 
