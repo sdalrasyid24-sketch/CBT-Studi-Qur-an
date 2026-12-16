@@ -1,0 +1,786 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator membership record for RBAC verification without storing PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Assigned administrative role.",
+          "enum": ["admin"]
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the administrator who created this record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "role", "createdBy", "createdAt"]
+    },
+    "QuizPack": {
+      "title": "QuizPack",
+      "description": "Metadata for a Studi Qur'an CBT pack containing a subcollection of questions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Pack identifier (e.g., sq_pack1, sq_pack2, sq_pack3, sq_pack4).",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the quiz pack.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Short subtitle describing the pack syllabus.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "badge": {
+          "type": "string",
+          "description": "Badge label shown on the pack card.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "themeColor": {
+          "type": "string",
+          "description": "Color theme identifier for the pack card.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "questionCount": {
+          "type": "integer",
+          "description": "Cached count of questions in this pack (0 to 200)."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator who owns or seeded the pack.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the pack was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the pack was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "subtitle",
+        "badge",
+        "themeColor",
+        "questionCount",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizQuestion": {
+      "title": "QuizQuestion",
+      "description": "Individual Studi Qur'an CBT question supporting multiple-choice (mcq), true/false (tf), Arabic arrangement (arrange), and short fill-in-the-blank (isian).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Question document identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packId": {
+          "type": "string",
+          "description": "Parent QuizPack identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Display ordering index inside the bank (0 to 500)."
+        },
+        "type": {
+          "type": "string",
+          "description": "Question type.",
+          "enum": ["mcq", "tf", "arrange", "isian"]
+        },
+        "topic": {
+          "type": "string",
+          "description": "Studi Qur'an topic tag.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "question": {
+          "type": "string",
+          "description": "Question prompt text.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "arabic": {
+          "type": "string",
+          "description": "Optional Arabic example or clause with harakat.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "options": {
+          "type": "array",
+          "description": "Bounded answer choices (4 for mcq, 2 for tf, 0 for arrange/isian)."
+        },
+        "correct": {
+          "type": "integer",
+          "description": "Index of the correct option (0..3 for mcq, 0..1 for tf, 0 for arrange/isian)."
+        },
+        "words": {
+          "type": "array",
+          "description": "Bounded ordered tokens (2..12 for arrange) or accepted answer key variants (1..12 for isian, 0 for mcq/tf)."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "Studi Qur'an explanation shown during result reveal.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator who created the question.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the question was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the question was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "packId",
+        "orderIndex",
+        "type",
+        "topic",
+        "question",
+        "arabic",
+        "options",
+        "correct",
+        "words",
+        "explanation",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveRoom": {
+      "title": "LiveRoom",
+      "description": "Real-time multiplayer quiz room keyed by a 6-digit PIN for serverless/Vercel multi-device synchronization.",
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "string",
+          "description": "6-digit numeric room PIN.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the Pengajar hosting this room.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packId": {
+          "type": "string",
+          "description": "Selected quiz pack ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packTitle": {
+          "type": "string",
+          "description": "Display title of the active quiz pack.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "timePerQuestion": {
+          "type": "integer",
+          "description": "Total exam duration in seconds for all questions (60 to 10800)."
+        },
+        "phase": {
+          "type": "string",
+          "description": "Current lifecycle phase of the CBT room.",
+          "enum": ["LOBBY", "QUESTION", "LEADERBOARD", "FINAL", "CLOSED"]
+        },
+        "closeReason": {
+          "type": "string",
+          "description": "Reason shown to students when room is closed.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "currentQIndex": {
+          "type": "integer",
+          "description": "Active index metadata (-1 in lobby, 0..200)."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total number of questions in the active CBT exam (0..200)."
+        },
+        "timeLeft": {
+          "type": "integer",
+          "description": "Remaining global exam countdown seconds (0..10800)."
+        },
+        "questionStartTime": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the CBT exam started."
+        },
+        "hasQuestion": {
+          "type": "boolean",
+          "description": "Whether a current question payload is active."
+        },
+        "qType": {
+          "type": "string",
+          "description": "Active question type.",
+          "enum": ["mcq", "tf", "arrange", "isian"]
+        },
+        "qPrompt": {
+          "type": "string",
+          "description": "Active question text.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "qArabic": {
+          "type": "string",
+          "description": "Active Arabic prompt text.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "qOptions": {
+          "type": "array",
+          "description": "Bounded active options (0..4 strings)."
+        },
+        "qWords": {
+          "type": "array",
+          "description": "Bounded active correct words for arrange (0..12 strings)."
+        },
+        "qShuffledWords": {
+          "type": "array",
+          "description": "Bounded shuffled words for arrange (0..12 strings)."
+        },
+        "qCorrect": {
+          "type": "integer",
+          "description": "Active correct option index (0..3)."
+        },
+        "qExplanation": {
+          "type": "string",
+          "description": "Active grammar explanation.",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was opened."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room state last updated."
+        }
+      },
+      "required": [
+        "pin",
+        "hostUid",
+        "packId",
+        "packTitle",
+        "timePerQuestion",
+        "phase",
+        "closeReason",
+        "currentQIndex",
+        "totalQuestions",
+        "timeLeft",
+        "questionStartTime",
+        "hasQuestion",
+        "qType",
+        "qPrompt",
+        "qArabic",
+        "qOptions",
+        "qWords",
+        "qShuffledWords",
+        "qCorrect",
+        "qExplanation",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LivePlayer": {
+      "title": "LivePlayer",
+      "description": "Participant document inside a LiveRoom subcollection storing profile, current answer, and host-authoritative score.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Participant identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pin": {
+          "type": "string",
+          "description": "Parent 6-digit room PIN.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Student full display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "nim": {
+          "type": "string",
+          "description": "Student NIM registered by Dosen (empty string for simulation bots).",
+          "minLength": 0,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "className": {
+          "type": "string",
+          "description": "Optional student class or study program label.",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "avatarId": {
+          "type": "string",
+          "description": "Selected avatar identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarEmoji": {
+          "type": "string",
+          "description": "Selected avatar emoji.",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "avatarLabel": {
+          "type": "string",
+          "description": "Selected avatar label.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "avatarBg": {
+          "type": "string",
+          "description": "Tailwind gradient background token.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "score": {
+          "type": "integer",
+          "description": "Host-authoritative total score (0..1000000)."
+        },
+        "lastDelta": {
+          "type": "integer",
+          "description": "Points earned on the latest question (0..5000)."
+        },
+        "lastBasePoints": {
+          "type": "integer",
+          "description": "Speed base points earned on the latest question (0..2000)."
+        },
+        "lastStreakBonus": {
+          "type": "integer",
+          "description": "Streak bonus points earned on the latest question (0..1000)."
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Current consecutive correct answers (0..200)."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Total correct answers in this session (0..200)."
+        },
+        "isBot": {
+          "type": "boolean",
+          "description": "Whether this player is a host-spawned bot."
+        },
+        "answeredQIndex": {
+          "type": "integer",
+          "description": "Index of the question the player most recently answered (-1..200)."
+        },
+        "answerOption": {
+          "type": "integer",
+          "description": "Selected option index for mcq/tf (-1 if none or arrange)."
+        },
+        "answerWords": {
+          "type": "array",
+          "description": "Selected ordered words for arrange questions (0..12 strings)."
+        },
+        "answerTimeLeft": {
+          "type": "integer",
+          "description": "Seconds remaining on global CBT timer when submitted (0..10800)."
+        },
+        "answeredCount": {
+          "type": "integer",
+          "description": "Number of questions answered so far by the student (0..200)."
+        },
+        "submitted": {
+          "type": "boolean",
+          "description": "Whether the student has finalized and submitted their CBT exam."
+        },
+        "submittedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the student submitted their CBT exam (0 if not yet)."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether the student account was auto-locked due to minimizing or leaving the exam screen."
+        },
+        "lockedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the student account was locked (0 if active)."
+        },
+        "lockReason": {
+          "type": "string",
+          "description": "Reason recorded when the student was auto-locked for an exam violation.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "violationCount": {
+          "type": "integer",
+          "description": "Number of recorded minimize/tab-switch violations in this exam session (0..50)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when player joined the lobby."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when player record last updated."
+        }
+      },
+      "required": [
+        "id",
+        "pin",
+        "name",
+        "nim",
+        "className",
+        "avatarId",
+        "avatarEmoji",
+        "avatarLabel",
+        "avatarBg",
+        "score",
+        "lastDelta",
+        "lastBasePoints",
+        "lastStreakBonus",
+        "streak",
+        "correctCount",
+        "isBot",
+        "answeredQIndex",
+        "answerOption",
+        "answerWords",
+        "answerTimeLeft",
+        "answeredCount",
+        "submitted",
+        "submittedAt",
+        "locked",
+        "lockedAt",
+        "lockReason",
+        "violationCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveRoomQuestion": {
+      "title": "LiveRoomQuestion",
+      "description": "Published exam question inside an active CBT LiveRoom subcollection so students can navigate and skip questions freely.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Question document ID (e.g. q_0, q_1).",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pin": {
+          "type": "string",
+          "description": "Parent 6-digit room PIN.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Zero-based question order index (0..200)."
+        },
+        "type": {
+          "type": "string",
+          "description": "Question format.",
+          "enum": ["mcq", "tf", "arrange", "isian"]
+        },
+        "question": {
+          "type": "string",
+          "description": "Question prompt text.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "arabic": {
+          "type": "string",
+          "description": "Optional Arabic verse or phrase.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "options": {
+          "type": "array",
+          "description": "Bounded answer choices (0..4 strings)."
+        },
+        "correct": {
+          "type": "integer",
+          "description": "Index of correct option (0..3)."
+        },
+        "words": {
+          "type": "array",
+          "description": "Bounded correct ordered words for arrange or accepted answer keys for isian (0..12 strings)."
+        },
+        "shuffledWords": {
+          "type": "array",
+          "description": "Bounded shuffled words for arrange questions (0..12 strings)."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "Explanation shown after exam submission.",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when question was published to room."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when question was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "pin",
+        "orderIndex",
+        "type",
+        "question",
+        "arabic",
+        "options",
+        "correct",
+        "words",
+        "shuffledWords",
+        "explanation",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveRoomHostAuth": {
+      "title": "LiveRoomHostAuth",
+      "description": "Write-only cryptographic host secret document (read strictly denied) verifying room host mutations via SHA-256 nonce proofs.",
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "string",
+          "description": "Parent 6-digit room PIN.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Host session or Firebase Auth identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostKey": {
+          "type": "string",
+          "description": "High-entropy immutable secret key held only in host memory.",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nonce": {
+          "type": "string",
+          "description": "Fresh per-mutation random nonce preventing replay.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "proof": {
+          "type": "string",
+          "description": "Uppercase hex SHA-256 digest of nonce + ':' + hostKey.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9A-F]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room secret was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest authenticated host mutation."
+        }
+      },
+      "required": [
+        "pin",
+        "hostUid",
+        "hostKey",
+        "nonce",
+        "proof",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Registered student NIM roster record uploaded or entered by Dosen for CBT login verification.",
+      "type": "object",
+      "properties": {
+        "nim": {
+          "type": "string",
+          "description": "Unique student NIM identifier (3..32 alphanumeric/dash/underscore characters).",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Student full name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "className": {
+          "type": "string",
+          "description": "Optional class or study program (Kelas/Prodi).",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether the student NIM account is locked due to minimizing/leaving an active exam until reset by Dosen."
+        },
+        "lockedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the account was locked (0 if active)."
+        },
+        "lockReason": {
+          "type": "string",
+          "description": "Recorded reason for account lock.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "violationCount": {
+          "type": "integer",
+          "description": "Total minimize/exit violations recorded for this student (0..100)."
+        },
+        "lockedPin": {
+          "type": "string",
+          "description": "6-digit exam PIN where the violation occurred (empty string when unlocked).",
+          "minLength": 0,
+          "maxLength": 6
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator who created this student record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the student record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the student record was last updated."
+        }
+      },
+      "required": [
+        "nim",
+        "name",
+        "className",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator records keyed by Firebase Auth UID."
+    },
+    "/students/{nim}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Registered student roster keyed by normalized NIM for Dosen management and student CBT login verification."
+    },
+    "/quizPacks/{packId}": {
+      "schema": { "$ref": "#/entities/QuizPack" },
+      "description": "Studi Qur'an CBT packs managed by verified administrators."
+    },
+    "/quizPacks/{packId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizQuestion" },
+      "description": "Subcollection of quiz questions belonging to a parent QuizPack."
+    },
+    "/liveRooms/{pin}": {
+      "schema": { "$ref": "#/entities/LiveRoom" },
+      "description": "Real-time multiplayer quiz rooms keyed by 6-digit PIN."
+    },
+    "/liveRooms/{pin}/hostAuth/{authDocId}": {
+      "schema": { "$ref": "#/entities/LiveRoomHostAuth" },
+      "description": "Private write-only host proof document for atomic host verification."
+    },
+    "/liveRooms/{pin}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/LiveRoomQuestion" },
+      "description": "Published exam questions inside an active CBT LiveRoom for student self-paced navigation."
+    },
+    "/liveRooms/{pin}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/LivePlayer" },
+      "description": "Subcollection of participants, live CBT progress, and finalized exam scores inside an active LiveRoom."
+    }
+  }
+}

@@ -1,0 +1,354 @@
+@import "tailwindcss";
+@source "../index.html";
+
+:root {
+  --bg-canvas: #f8fafc;
+  --brand-primary: #0f766e;
+  --brand-dark: #115e59;
+  --accent-gold: #d97706;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background-color: var(--bg-canvas);
+  color: #0f172a;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input, textarea, select {
+  font-size: 16px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+/* Pola geometris Islami sangat halus di latar belakang terang */
+.bg-pattern {
+  background-color: #f8fafc;
+  background-image: url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%230f766e' fill-opacity='0.035'%3E%3Cpath d='M30 0l8.5 21.5L60 30l-21.5 8.5L30 60l-8.5-21.5L0 30l21.5-8.5z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Tipografi khusus teks Arab agar harakat terbaca tajam dan lega */
+.arabic-text {
+  font-family: 'Amiri', 'Scheherazade New', serif;
+  direction: rtl;
+  unicode-bidi: isolate;
+  line-height: 1.9;
+  font-weight: 700;
+}
+
+/* Efek tombol taktil responsif */
+.btn-3d {
+  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.14s ease, filter 0.15s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.btn-3d:active:not(:disabled) {
+  transform: translateY(3px) scale(0.985);
+  box-shadow: 0 2px 0 rgba(15, 23, 42, 0.25) !important;
+}
+
+/* 4 Warna Tombol Jawaban CBT yang kontras & jelas */
+.ans-red {
+  background: linear-gradient(180deg, #e11d48 0%, #be123c 100%);
+  box-shadow: 0 5px 0 #881337;
+}
+.ans-blue {
+  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  box-shadow: 0 5px 0 #1e3a8a;
+}
+.ans-amber {
+  background: linear-gradient(180deg, #d97706 0%, #b45309 100%);
+  box-shadow: 0 5px 0 #78350f;
+}
+.ans-green {
+  background: linear-gradient(180deg, #059669 0%, #047857 100%);
+  box-shadow: 0 5px 0 #064e3b;
+}
+
+/* Animasi Pop-In */
+@keyframes popIn {
+  0% { opacity: 0; transform: scale(0.97) translateY(6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.animate-pop {
+  animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Animasi Podium Naik & Seremoni Dramatis 3 -> 2 -> 1 */
+@keyframes riseUp {
+  0% { transform: translateY(80px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+.podium-1 { animation: riseUp 0.8s cubic-bezier(0.22, 1, 0.36, 1) 0.5s both; }
+.podium-2 { animation: riseUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both; }
+.podium-3 { animation: riseUp 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both; }
+
+@keyframes podiumDramaticRise {
+  0% { opacity: 0; transform: translateY(130px) scale(0.84); }
+  62% { opacity: 1; transform: translateY(-10px) scale(1.04); }
+  82% { transform: translateY(4px) scale(0.99); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.podium-dramatic-rise {
+  animation: podiumDramaticRise 0.82s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes podiumGoldRise {
+  0% { opacity: 0; transform: translateY(160px) scale(0.76); filter: brightness(1.5); }
+  55% { opacity: 1; transform: translateY(-16px) scale(1.08); filter: brightness(1.18); }
+  78% { transform: translateY(5px) scale(0.98); filter: brightness(1.04); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: brightness(1); }
+}
+.podium-dramatic-rise-gold {
+  animation: podiumGoldRise 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes crownDrop {
+  0% { opacity: 0; transform: translateY(-68px) scale(1.8) rotate(-26deg); }
+  58% { opacity: 1; transform: translateY(6px) scale(0.92) rotate(10deg); }
+  78% { transform: translateY(-5px) scale(1.08) rotate(-5deg); }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+}
+.animate-crown-drop {
+  animation: crownDrop 0.85s cubic-bezier(0.22, 1, 0.36, 1) 0.25s both;
+}
+
+@keyframes podiumChargeShake {
+  0%, 100% { transform: translateX(0) scale(1); }
+  20% { transform: translateX(-4px) scale(1.02); }
+  40% { transform: translateX(4px) scale(1.03); }
+  60% { transform: translateX(-3px) scale(1.02); }
+  80% { transform: translateX(3px) scale(1.04); }
+}
+.podium-charging-bronze {
+  animation: podiumChargeShake 0.42s ease-in-out infinite;
+  box-shadow: 0 0 32px rgba(251, 146, 60, 0.65), inset 0 0 20px rgba(251, 146, 60, 0.35);
+  border-color: rgba(251, 146, 60, 0.95) !important;
+}
+.podium-charging-silver {
+  animation: podiumChargeShake 0.36s ease-in-out infinite;
+  box-shadow: 0 0 36px rgba(226, 232, 240, 0.78), inset 0 0 24px rgba(226, 232, 240, 0.38);
+  border-color: rgba(226, 232, 240, 0.95) !important;
+}
+.podium-charging-gold {
+  animation: podiumChargeShake 0.28s ease-in-out infinite;
+  box-shadow: 0 0 54px rgba(250, 204, 21, 0.95), 0 0 90px rgba(245, 158, 11, 0.55), inset 0 0 30px rgba(253, 224, 71, 0.45);
+  border-color: rgba(250, 204, 21, 1) !important;
+}
+
+@keyframes suspenseBannerPop {
+  0% { opacity: 0; transform: scale(0.9) translateY(-6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.animate-suspense-banner {
+  animation: suspenseBannerPop 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes countdownBeat {
+  0% { opacity: 0; transform: scale(0.45); }
+  35% { opacity: 1; transform: scale(1.25); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.animate-countdown-beat {
+  animation: countdownBeat 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes goldenHaloPulse {
+  0%, 100% { opacity: 0.48; transform: scale(0.95); }
+  50% { opacity: 0.88; transform: scale(1.08); }
+}
+.podium-gold-halo {
+  background: radial-gradient(circle, rgba(250, 204, 21, 0.55) 0%, rgba(245, 158, 11, 0.18) 45%, rgba(245, 158, 11, 0) 72%);
+  animation: goldenHaloPulse 2.1s ease-in-out infinite;
+}
+
+.podium-stage-arena {
+  background: radial-gradient(circle at 50% 0%, #1e293b 0%, #0f172a 55%, #020617 100%);
+  transition: background 0.7s ease, box-shadow 0.7s ease;
+}
+.podium-stage-arena.stage-tense-gold {
+  background: radial-gradient(circle at 50% 10%, #451a03 0%, #1c1917 48%, #020617 100%);
+  box-shadow: 0 24px 60px -15px rgba(245, 158, 11, 0.45);
+}
+.podium-stage-arena.stage-crowned {
+  background: radial-gradient(circle at 50% 8%, #78350f 0%, #1e293b 52%, #0f172a 100%);
+  box-shadow: 0 26px 65px -15px rgba(250, 204, 21, 0.42);
+}
+
+.podium-spotlight-beam {
+  position: absolute;
+  top: -10%;
+  width: 42%;
+  height: 120%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease, transform 0.55s ease;
+  filter: blur(18px);
+}
+.podium-spotlight-beam.active {
+  opacity: 1;
+}
+
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+.animate-float {
+  animation: floatSlow 2.6s ease-in-out infinite;
+}
+
+/* Animasi kejar-kejaran (overtake) Live Leaderboard */
+.lb-race-row {
+  will-change: transform;
+  position: relative;
+}
+.lb-climb-glow {
+  box-shadow: 0 12px 26px -6px rgba(16, 185, 129, 0.35), 0 0 0 2px rgba(16, 185, 129, 0.55) !important;
+  background-color: #ecfdf5 !important;
+}
+.lb-drop-shift {
+  opacity: 0.9;
+}
+
+/* Animasi Feedback Benar & Salah Peserta */
+@keyframes correctCardPop {
+  0% { opacity: 0; transform: scale(0.88) translateY(10px); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+  45% { opacity: 1; transform: scale(1.03) translateY(-2px); box-shadow: 0 0 0 14px rgba(16, 185, 129, 0.18); }
+  75% { transform: scale(0.99) translateY(0); box-shadow: 0 0 0 22px rgba(16, 185, 129, 0); }
+  100% { opacity: 1; transform: scale(1) translateY(0); box-shadow: 0 10px 25px -5px rgba(16, 185, 129, 0.22); }
+}
+.animate-correct-card {
+  animation: correctCardPop 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes correctIconCelebrate {
+  0% { transform: scale(0.4) rotate(-18deg); opacity: 0; }
+  45% { transform: scale(1.22) rotate(10deg); opacity: 1; }
+  70% { transform: scale(0.94) rotate(-6deg); }
+  85% { transform: scale(1.06) rotate(3deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.animate-correct-icon {
+  display: inline-flex;
+  animation: correctIconCelebrate 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes pointsPop {
+  0% { opacity: 0; transform: scale(0.6) translateY(10px); }
+  60% { opacity: 1; transform: scale(1.12) translateY(-3px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.animate-points-pop {
+  display: inline-block;
+  animation: pointsPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+}
+
+@keyframes sparkleTwinkle {
+  0%, 100% { opacity: 0.3; transform: scale(0.75) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.18) rotate(18deg); }
+}
+.animate-sparkle {
+  animation: sparkleTwinkle 1.4s ease-in-out infinite;
+}
+
+@keyframes wrongCardShake {
+  0% { transform: translateX(0); box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.45); }
+  14% { transform: translateX(-11px) rotate(-0.8deg); box-shadow: 0 0 0 10px rgba(244, 63, 94, 0.22); }
+  28% { transform: translateX(10px) rotate(0.8deg); }
+  42% { transform: translateX(-8px) rotate(-0.5deg); }
+  56% { transform: translateX(7px) rotate(0.5deg); box-shadow: 0 0 0 18px rgba(244, 63, 94, 0); }
+  72% { transform: translateX(-4px); }
+  86% { transform: translateX(3px); }
+  100% { transform: translateX(0) rotate(0deg); box-shadow: 0 8px 20px -6px rgba(244, 63, 94, 0.18); }
+}
+.animate-wrong-card {
+  animation: wrongCardShake 0.62s cubic-bezier(0.36, 0.07, 0.19, 0.97) forwards;
+}
+
+@keyframes wrongIconWobble {
+  0% { transform: scale(0.75) rotate(0deg); }
+  20% { transform: scale(1.1) rotate(-14deg); }
+  42% { transform: scale(1.06) rotate(13deg); }
+  64% { transform: scale(1.02) rotate(-8deg); }
+  82% { transform: scale(1) rotate(5deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.animate-wrong-icon {
+  display: inline-flex;
+  animation: wrongIconWobble 0.65s ease-out forwards;
+}
+
+#feedback-flash-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 55;
+  opacity: 0;
+  transition: opacity 0.35s ease-out;
+}
+#feedback-flash-overlay.flash-correct {
+  background: radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.22) 0%, rgba(16, 185, 129, 0.08) 55%, rgba(5, 150, 105, 0.34) 100%);
+  opacity: 1;
+}
+#feedback-flash-overlay.flash-wrong {
+  background: radial-gradient(circle at 50% 40%, rgba(244, 63, 94, 0.14) 0%, rgba(225, 29, 72, 0.06) 55%, rgba(225, 29, 72, 0.32) 100%);
+  opacity: 1;
+}
+#feedback-flash-overlay.flash-gold {
+  background: radial-gradient(circle at 50% 35%, rgba(254, 240, 138, 0.45) 0%, rgba(250, 204, 21, 0.24) 48%, rgba(217, 119, 6, 0.38) 100%);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop, .animate-float, .podium-1, .podium-2, .podium-3,
+  .podium-dramatic-rise, .podium-dramatic-rise-gold, .animate-crown-drop,
+  .podium-charging-bronze, .podium-charging-silver, .podium-charging-gold,
+  .animate-suspense-banner, .animate-countdown-beat, .podium-gold-halo,
+  .animate-correct-card, .animate-correct-icon, .animate-points-pop,
+  .animate-sparkle, .animate-wrong-card, .animate-wrong-icon {
+    animation: none !important;
+  }
+  .lb-race-row {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+/* Kartu bersih & elegan (single elevation) */
+.glass-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+/* Scrollbar halus */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #e2e8f0; border-radius: 99px; }
+::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+/* Canvas confetti penuh layar */
+#confetti-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 60;
+}

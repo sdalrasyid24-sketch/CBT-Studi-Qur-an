@@ -1,0 +1,6 @@
+{
+  "name": "NahwuHoot!",
+  "description": "Kuis Interaktif Nahwu-Sharaf Ma'had Al-Jami'ah",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
