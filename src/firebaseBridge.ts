@@ -677,7 +677,46 @@ class QuranCbtFirebaseBridge {
     lastSyncedAt: null,
   };
 
+  private static readonly HOST_SECRETS_STORAGE_KEY = 'qurancbt_host_secrets_v1';
+
+  private loadPersistedHostSecrets(): void {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      const raw = sessionStorage.getItem(QuranCbtFirebaseBridge.HOST_SECRETS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, { hostUid?: string; hostKey?: string }>;
+      if (!parsed || typeof parsed !== 'object') return;
+      for (const [pin, entry] of Object.entries(parsed)) {
+        if (
+          PIN_CLEAN_REGEX.test(pin) &&
+          entry &&
+          typeof entry.hostUid === 'string' &&
+          typeof entry.hostKey === 'string' &&
+          entry.hostKey.length >= 32
+        ) {
+          this.liveRoomHostSecrets.set(pin, { hostUid: entry.hostUid, hostKey: entry.hostKey });
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private persistHostSecrets(): void {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      const out: Record<string, { hostUid: string; hostKey: string }> = {};
+      this.liveRoomHostSecrets.forEach((val, key) => {
+        out[key] = val;
+      });
+      sessionStorage.setItem(QuranCbtFirebaseBridge.HOST_SECRETS_STORAGE_KEY, JSON.stringify(out));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   constructor() {
+    this.loadPersistedHostSecrets();
     onAuthStateChanged(auth, (user) => {
       this.updateStatus({
         user: formatUser(user),
@@ -1271,6 +1310,7 @@ class QuranCbtFirebaseBridge {
           });
           await batch.commit();
           this.liveRoomHostSecrets.set(pin, { hostUid, hostKey });
+          this.persistHostSecrets();
         }
 
         this.activeLiveRoomCreatedPins.add(pin);
@@ -1304,6 +1344,7 @@ class QuranCbtFirebaseBridge {
         }
         this.activeLiveRoomCreatedPins.delete(pin);
         this.liveRoomHostSecrets.delete(pin);
+        this.persistHostSecrets();
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, roomPath);
       }
