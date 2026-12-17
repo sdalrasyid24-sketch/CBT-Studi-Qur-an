@@ -392,6 +392,137 @@ service cloud.firestore {
         data.violationCount == 0;
     }
 
+    function isStudentDocUpdateAllowed(oldData, newData, nim) {
+      return newData.nim == oldData.nim &&
+        newData.ownerId == oldData.ownerId &&
+        newData.createdAt == oldData.createdAt &&
+        newData.updatedAt == request.time &&
+        (
+          // Tier 2: One-way automatic self-lock when student minimizes/exits an active QUESTION exam
+          (
+            (!('locked' in oldData) || oldData.locked == false) &&
+            'locked' in newData && newData.locked == true &&
+            'lockedAt' in newData && newData.lockedAt > 0 &&
+            'lockReason' in newData && newData.lockReason.size() >= 1 &&
+            'violationCount' in newData &&
+            newData.violationCount >= 1 &&
+            (
+              !('violationCount' in oldData) ||
+              newData.violationCount == oldData.violationCount + 1 ||
+              (oldData.violationCount == 100 && newData.violationCount == 100)
+            ) &&
+            'lockedPin' in newData && isValidPin(newData.lockedPin) &&
+            newData.diff(oldData).affectedKeys().hasOnly([
+              'locked', 'lockedAt', 'lockReason', 'violationCount', 'lockedPin', 'updatedAt'
+            ]) &&
+            exists(/databases/$(database)/documents/liveRooms/$(newData.lockedPin)) &&
+            get(/databases/$(database)/documents/liveRooms/$(newData.lockedPin)).data.phase == 'QUESTION' &&
+            existsAfter(/databases/$(database)/documents/liveRooms/$(newData.lockedPin)/players/$('nim_' + nim.lower())) &&
+            getAfter(/databases/$(database)/documents/liveRooms/$(newData.lockedPin)/players/$('nim_' + nim.lower())).data.locked == true
+          ) ||
+          // Tier 1: Verified Dosen/Admin updates student details or unlocks/resets locked account
+          (
+            isAdmin() &&
+            newData.diff(oldData).affectedKeys().hasOnly([
+              'name', 'className', 'locked', 'lockedAt', 'lockReason',
+              'violationCount', 'lockedPin', 'updatedAt'
+            ])
+          ) ||
+          // Tier 1B: Active Room Host (verified via cryptographic secret proof) unlocks a student locked in their room
+          (
+            'locked' in oldData &&
+            oldData.locked == true &&
+            'lockedPin' in oldData &&
+            isValidPin(oldData.lockedPin) &&
+            isVerifiedRoomHost(oldData.lockedPin) &&
+            'locked' in newData && newData.locked == false &&
+            'lockedAt' in newData && newData.lockedAt == 0 &&
+            'lockReason' in newData && newData.lockReason == '' &&
+            'lockedPin' in newData && newData.lockedPin == '' &&
+            newData.diff(oldData).affectedKeys().hasOnly([
+              'locked', 'lockedAt', 'lockReason', 'lockedPin', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    function isLivePlayerUpdateAllowed(oldData, newData, pin, roomPhase) {
+      return roomPhase != 'CLOSED' &&
+        newData.id == oldData.id &&
+        newData.pin == oldData.pin &&
+        newData.nim == oldData.nim &&
+        newData.className == oldData.className &&
+        newData.createdAt == oldData.createdAt &&
+        newData.updatedAt == request.time &&
+        (
+          // Tier 2A: Student updates live answeredCount progress while CBT is active, unlocked, and not submitted
+          (
+            oldData.isBot == false &&
+            oldData.submitted == false &&
+            oldData.locked == false &&
+            newData.submitted == false &&
+            newData.locked == false &&
+            roomPhase == 'QUESTION' &&
+            newData.diff(oldData).affectedKeys().hasOnly([
+              'answeredCount', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2B: Student finalizes & locks CBT exam submission once (only if unlocked)
+          (
+            oldData.isBot == false &&
+            oldData.submitted == false &&
+            oldData.locked == false &&
+            newData.submitted == true &&
+            newData.locked == false &&
+            (roomPhase == 'QUESTION' || roomPhase == 'FINAL') &&
+            newData.diff(oldData).affectedKeys().hasOnly([
+              'answeredCount', 'submitted', 'submittedAt', 'correctCount',
+              'score', 'answerTimeLeft', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2C: One-way student self-lock & answer reset upon minimize / screen-exit violation
+          (
+            oldData.isBot == false &&
+            oldData.submitted == false &&
+            oldData.locked == false &&
+            newData.locked == true &&
+            newData.lockedAt > 0 &&
+            newData.lockReason.size() >= 1 &&
+            (
+              newData.violationCount == oldData.violationCount + 1 ||
+              (oldData.violationCount == 50 && newData.violationCount == 50)
+            ) &&
+            newData.score == 0 &&
+            newData.correctCount == 0 &&
+            newData.answeredCount == 0 &&
+            newData.answeredQIndex == -1 &&
+            newData.answerOption == -1 &&
+            newData.answerWords.size() == 0 &&
+            newData.answerTimeLeft == 0 &&
+            newData.submitted == false &&
+            newData.submittedAt == 0 &&
+            roomPhase == 'QUESTION' &&
+            newData.diff(oldData).affectedKeys().hasOnly([
+              'locked', 'lockedAt', 'lockReason', 'violationCount',
+              'score', 'correctCount', 'answeredCount', 'answeredQIndex',
+              'answerOption', 'answerWords', 'answerTimeLeft', 'submitted',
+              'submittedAt', 'updatedAt'
+            ])
+          ) ||
+          // Tier 1: Host authoritative scoring, bot progress, exam reset & unlocking locked student
+          (
+            isVerifiedRoomHost(pin) &&
+            newData.diff(oldData).affectedKeys().hasOnly([
+              'score', 'lastDelta', 'lastBasePoints', 'lastStreakBonus',
+              'streak', 'correctCount', 'answeredQIndex', 'answerOption',
+              'answerWords', 'answerTimeLeft', 'answeredCount', 'submitted',
+              'submittedAt', 'locked', 'lockedAt', 'lockReason', 'violationCount',
+              'updatedAt'
+            ])
+          )
+        );
+    }
+
     // =========================================================================
     // Collection: /admins/{adminId}
     // =========================================================================
@@ -440,53 +571,8 @@ service cloud.firestore {
         isAdmin();
 
       allow update: if isValidNim(nim) &&
-        isValidStudentRecord(incoming(), nim) &&
-        incoming().nim == existing().nim &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (
-          // Tier 1: Verified Dosen/Admin updates student details or unlocks/resets locked account
-          (
-            isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'className', 'locked', 'lockedAt', 'lockReason',
-              'violationCount', 'lockedPin', 'updatedAt'
-            ])
-          ) ||
-          // Tier 1B: Active Room Host (verified via cryptographic secret proof) unlocks a student locked in their room
-          (
-            existing().locked == true &&
-            'lockedPin' in existing() &&
-            isValidPin(existing().lockedPin) &&
-            isVerifiedRoomHost(existing().lockedPin) &&
-            'locked' in incoming() && incoming().locked == false &&
-            'lockedAt' in incoming() && incoming().lockedAt == 0 &&
-            'lockReason' in incoming() && incoming().lockReason == '' &&
-            'lockedPin' in incoming() && incoming().lockedPin == '' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'locked', 'lockedAt', 'lockReason', 'lockedPin', 'updatedAt'
-            ])
-          ) ||
-          // Tier 2: One-way automatic self-lock when student minimizes/exits an active QUESTION exam
-          (
-            (!('locked' in existing()) || existing().locked == false) &&
-            'locked' in incoming() && incoming().locked == true &&
-            'lockedAt' in incoming() && incoming().lockedAt > 0 &&
-            'lockReason' in incoming() && incoming().lockReason.size() >= 1 &&
-            'violationCount' in incoming() &&
-            incoming().violationCount >= 1 &&
-            (!('violationCount' in existing()) || incoming().violationCount == existing().violationCount + 1) &&
-            'lockedPin' in incoming() && isValidPin(incoming().lockedPin) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'locked', 'lockedAt', 'lockReason', 'violationCount', 'lockedPin', 'updatedAt'
-            ]) &&
-            exists(/databases/$(database)/documents/liveRooms/$(incoming().lockedPin)) &&
-            get(/databases/$(database)/documents/liveRooms/$(incoming().lockedPin)).data.phase == 'QUESTION' &&
-            existsAfter(/databases/$(database)/documents/liveRooms/$(incoming().lockedPin)/players/$('nim_' + nim.lower())) &&
-            getAfter(/databases/$(database)/documents/liveRooms/$(incoming().lockedPin)/players/$('nim_' + nim.lower())).data.locked == true
-          )
-        );
+        isValidStudentRecord(request.resource.data, nim) &&
+        isStudentDocUpdateAllowed(resource.data, request.resource.data, nim);
 
       allow delete: if isVerifiedSignedIn() &&
         isValidNim(nim) &&
@@ -735,81 +821,13 @@ service cloud.firestore {
 
         allow update: if isValidPin(pin) &&
           isValidShortId(playerId) &&
-          isValidLivePlayer(incoming(), pin, playerId) &&
-          incoming().id == existing().id &&
-          incoming().pin == existing().pin &&
-          incoming().nim == existing().nim &&
-          incoming().className == existing().className &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
+          isValidLivePlayer(request.resource.data, pin, playerId) &&
           exists(/databases/$(database)/documents/liveRooms/$(pin)) &&
-          get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase != 'CLOSED' &&
-          (
-            // Tier 1: Host authoritative scoring, bot progress, exam reset & unlocking locked student
-            (
-              isVerifiedRoomHost(pin) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'score', 'lastDelta', 'lastBasePoints', 'lastStreakBonus',
-                'streak', 'correctCount', 'answeredQIndex', 'answerOption',
-                'answerWords', 'answerTimeLeft', 'answeredCount', 'submitted',
-                'submittedAt', 'locked', 'lockedAt', 'lockReason', 'violationCount',
-                'updatedAt'
-              ])
-            ) ||
-            // Tier 2A: Student updates live answeredCount progress while CBT is active, unlocked, and not submitted
-            (
-              existing().isBot == false &&
-              existing().submitted == false &&
-              existing().locked == false &&
-              incoming().submitted == false &&
-              incoming().locked == false &&
-              get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase == 'QUESTION' &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'answeredCount', 'updatedAt'
-              ])
-            ) ||
-            // Tier 2B: Student finalizes & locks CBT exam submission once (only if unlocked)
-            (
-              existing().isBot == false &&
-              existing().submitted == false &&
-              existing().locked == false &&
-              incoming().submitted == true &&
-              incoming().locked == false &&
-              (
-                get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase == 'QUESTION' ||
-                get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase == 'FINAL'
-              ) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'answeredCount', 'submitted', 'submittedAt', 'correctCount',
-                'score', 'answerTimeLeft', 'updatedAt'
-              ])
-            ) ||
-            // Tier 2C: One-way student self-lock & answer reset upon minimize / screen-exit violation
-            (
-              existing().isBot == false &&
-              existing().submitted == false &&
-              existing().locked == false &&
-              incoming().locked == true &&
-              incoming().lockedAt > 0 &&
-              incoming().lockReason.size() >= 1 &&
-              incoming().violationCount == existing().violationCount + 1 &&
-              incoming().score == 0 &&
-              incoming().correctCount == 0 &&
-              incoming().answeredCount == 0 &&
-              incoming().answeredQIndex == -1 &&
-              incoming().answerOption == -1 &&
-              incoming().answerWords.size() == 0 &&
-              incoming().answerTimeLeft == 0 &&
-              incoming().submitted == false &&
-              incoming().submittedAt == 0 &&
-              get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase == 'QUESTION' &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'locked', 'lockedAt', 'lockReason', 'violationCount',
-                'score', 'correctCount', 'answeredCount', 'answeredQIndex',
-                'answerOption', 'answerWords', 'answerTimeLeft', 'submitted',
-                'submittedAt', 'updatedAt'
-              ])
-            )
+          isLivePlayerUpdateAllowed(
+            resource.data,
+            request.resource.data,
+            pin,
+            get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase
           );
 
         allow delete: if isValidPin(pin) &&

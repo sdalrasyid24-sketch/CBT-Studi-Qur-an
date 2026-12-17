@@ -1786,12 +1786,35 @@ class QuranCbtFirebaseBridge {
     }
   }
 
+  async playerCheckRoomLock(
+    pin: string,
+    playerId: string
+  ): Promise<{ locked: boolean; lockReason: string; lockedAt: number; exists: boolean } | null> {
+    if (!PIN_CLEAN_REGEX.test(pin)) return null;
+    const safeId = sanitizeId(playerId, 64, 'p');
+    try {
+      const pSnap = await getDoc(doc(db, 'liveRooms', pin, 'players', safeId));
+      if (!pSnap.exists()) {
+        return { locked: false, lockReason: '', lockedAt: 0, exists: false };
+      }
+      const pData = pSnap.data() as Record<string, unknown>;
+      return {
+        locked: pData.locked === true,
+        lockReason: typeof pData.lockReason === 'string' ? pData.lockReason : '',
+        lockedAt: typeof pData.lockedAt === 'number' ? pData.lockedAt : 0,
+        exists: true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async playerReportMinimizeViolation(
     pin: string,
     playerId: string,
     rawNim: string,
     reason = 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-    lockedAtMs?: number
+    _lockedAtMs?: number
   ): Promise<{
     ok: boolean;
     playerLocked: boolean;
@@ -1807,8 +1830,6 @@ class QuranCbtFirebaseBridge {
     const cleanNim = normalizeNim(rawNim);
     const safeReason = clampString(reason, 200, 'Terdeteksi minimize atau keluar dari layar ujian CBT.');
     const now = Date.now();
-    const effectiveLockedAt =
-      typeof lockedAtMs === 'number' && lockedAtMs > 0 ? Math.floor(lockedAtMs) : now;
 
     const roomRef = doc(db, 'liveRooms', pin);
     const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
@@ -1846,16 +1867,6 @@ class QuranCbtFirebaseBridge {
       }
       playerAlreadyLocked = pData.locked === true;
       prevPlayerViolations = typeof pData.violationCount === 'number' ? pData.violationCount : 0;
-
-      // Jika laporan ini adalah retry tertunda (bukan kejadian baru) dan Dosen sudah mereset/membuka blokir setelah lockedAtMs, jangan kunci ulang!
-      if (!playerAlreadyLocked && typeof lockedAtMs === 'number' && lockedAtMs > 0) {
-        const updatedTs = pData.updatedAt as { toMillis?: () => number } | undefined;
-        const updatedMs = updatedTs && typeof updatedTs.toMillis === 'function' ? updatedTs.toMillis() : 0;
-        const answeredCount = typeof pData.answeredCount === 'number' ? pData.answeredCount : 0;
-        if (updatedMs > effectiveLockedAt + 2500 && answeredCount === 0) {
-          return { ok: true, playerLocked: false, studentLocked: false, alreadyUnlocked: true };
-        }
-      }
     } catch (err) {
       console.warn('Gagal membaca status pemain sebelum kunci pelanggaran:', err);
       return {

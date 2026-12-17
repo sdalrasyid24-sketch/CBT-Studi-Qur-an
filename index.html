@@ -5687,7 +5687,7 @@
         try {
           const cloudStudent = await fb.lookupStudentByNim(cleanNim);
           if (cloudStudent && cloudStudent.name) {
-            return cloudStudent;
+            return { ...cloudStudent, _source: 'firestore' };
           }
         } catch (err) {}
       }
@@ -5701,7 +5701,7 @@
         if (res.ok && ct.includes('application/json')) {
           const data = await res.json();
           if (data && data.ok && data.student && data.student.name) {
-            return data.student;
+            return { ...data.student, _source: 'server' };
           }
         }
       } catch (err) {}
@@ -5710,7 +5710,7 @@
       const localList = loadStudentsFromLocal();
       const localMatch = localList.find(s => normalizeNimClient(s.nim) === cleanNim);
       if (localMatch && localMatch.name) {
-        return localMatch;
+        return { ...localMatch, _source: 'local' };
       }
 
       return null;
@@ -5811,11 +5811,19 @@
         return;
       }
 
+      const studentPlayerId = 'nim_' + cleanNim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56);
+      const localLock = getLocalStudentLock(cleanNim);
+      const stillPendingViol = loadPendingStudentViolation();
+      const hasUnsyncedViolForNim = Boolean(
+        stillPendingViol && normalizeNimClient(stillPendingViol.nim) === cleanNim
+      );
+
       // Cek status kunci akun (jika pernah terdeteksi minimize/keluar layar ujian)
       if (studentRecord.locked === true) {
         setLocalStudentLock(cleanNim, true, {
           reason: studentRecord.lockReason || 'Terdeteksi minimize / keluar layar ujian.',
-          lockedAt: studentRecord.lockedAt || Date.now()
+          lockedAt: studentRecord.lockedAt || Date.now(),
+          pin: studentRecord.lockedPin || (localLock && localLock.pin) || ''
         });
         App.me.lockNotice = {
           nim: studentRecord.nim,
@@ -5827,13 +5835,12 @@
         SoundFX.wrong();
         render();
         return;
-      } else if (studentRecord.locked === false) {
-        // Server / Cloud mengonfirmasi Dosen sudah mereset akun -> bersihkan tanda kunci lokal
-        setLocalStudentLock(cleanNim, false);
-      } else {
-        // Fallback offline jika sumber tidak menyertakan flag locked
-        const localLock = getLocalStudentLock(cleanNim);
-        if (localLock && localLock.locked) {
+      }
+
+      // Jika ada kunci lokal dari ruang ujian terakhir, verifikasi juga dokumen peserta di liveRooms/{pin}/players/{playerId}
+      // agar mahasiswa tetap terblokir apabila status kunci tercatat di ruang ujian aktif
+      if (localLock && localLock.locked) {
+        if (hasUnsyncedViolForNim || studentRecord._source === 'local') {
           App.me.lockNotice = {
             nim: studentRecord.nim,
             name: studentRecord.name,
@@ -5845,10 +5852,39 @@
           render();
           return;
         }
+        let roomStillLocked = false;
+        let roomLockReason = localLock.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.';
+        let roomLockedAt = localLock.lockedAt || Date.now();
+        if (localLock.pin && /^\d{6}$/.test(String(localLock.pin))) {
+          const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(1800);
+          if (fb && typeof fb.playerCheckRoomLock === 'function') {
+            const roomLockCheck = await fb.playerCheckRoomLock(String(localLock.pin), studentPlayerId).catch(() => null);
+            if (roomLockCheck && roomLockCheck.locked) {
+              roomStillLocked = true;
+              roomLockReason = roomLockCheck.lockReason || roomLockReason;
+              roomLockedAt = roomLockCheck.lockedAt || roomLockedAt;
+            }
+          }
+        }
+        if (roomStillLocked) {
+          App.me.lockNotice = {
+            nim: studentRecord.nim,
+            name: studentRecord.name,
+            reason: roomLockReason,
+            lockedAt: roomLockedAt
+          };
+          App.me.loginError = '';
+          SoundFX.wrong();
+          render();
+          return;
+        }
+        if (studentRecord.locked === false && (studentRecord._source === 'firestore' || studentRecord._source === 'server')) {
+          // Server / Cloud mengonfirmasi Dosen sudah mereset akun -> bersihkan tanda kunci lokal
+          setLocalStudentLock(cleanNim, false);
+        }
       }
 
       // NIM valid & aktif -> lanjut ke layar input PIN Ujian (wajib)
-      const studentPlayerId = 'nim_' + cleanNim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56);
       App.role = 'PLAYER';
       App.me.id = studentPlayerId;
       App.me.nim = studentRecord.nim;
@@ -6487,7 +6523,7 @@
       });
 
       // Jalankan flush Cloud Firestore & Express secara paralel sebelum memutus listener lokal
-      flushPendingStudentViolation({ waitForFirebase: false }).catch(() => {});
+      flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
 
       // 4. Logout otomatis & kembalikan ke halaman login dengan pemberitahuan akun terkunci
       clearTimers();
