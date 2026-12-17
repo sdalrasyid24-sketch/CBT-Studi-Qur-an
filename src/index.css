@@ -90,6 +90,14 @@ input, textarea, select {
   animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes sheetUp {
+  0% { opacity: 0; transform: translateY(24px) scale(0.98); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-sheet-up {
+  animation: sheetUp 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 /* Animasi Podium Naik & Seremoni Dramatis 3 -> 2 -> 1 */
 @keyframes riseUp {
   0% { transform: translateY(80px); opacity: 0; }
@@ -316,7 +324,7 @@ input, textarea, select {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop, .animate-float, .podium-1, .podium-2, .podium-3,
+  .animate-pop, .animate-sheet-up, .animate-float, .podium-1, .podium-2, .podium-3,
   .podium-dramatic-rise, .podium-dramatic-rise-gold, .animate-crown-drop,
   .podium-charging-bronze, .podium-charging-silver, .podium-charging-gold,
   .animate-suspense-banner, .animate-countdown-beat, .podium-gold-halo,

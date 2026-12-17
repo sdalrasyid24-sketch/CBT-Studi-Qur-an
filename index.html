@@ -35,44 +35,47 @@
   <div id="toast-container" class="fixed top-16 sm:top-4 right-3 sm:right-4 left-3 sm:left-auto z-50 flex flex-col gap-2 sm:max-w-sm pointer-events-none"></div>
 
   <!-- Top Bar Sesi Aktif (Disembunyikan di Tampilan Login Awal agar Simpel) -->
-  <header id="app-header" class="hidden w-full h-16 px-4 sm:px-8 border-b border-slate-200/90 bg-white/95 backdrop-blur-md sticky top-0 z-40">
-    <div class="max-w-6xl mx-auto h-full flex items-center justify-between gap-6">
+  <header id="app-header" class="hidden w-full h-14 sm:h-16 px-3 sm:px-8 border-b border-slate-200/90 bg-white/95 backdrop-blur-md sticky top-0 z-40">
+    <div class="max-w-6xl mx-auto h-full flex items-center justify-between gap-2.5 sm:gap-6">
       <!-- Brand Wordmark Satu Baris -->
-      <div class="flex items-center gap-2.5 cursor-pointer select-none whitespace-nowrap shrink-0" onclick="handleBrandTap()">
-        <div class="w-9 h-9 rounded-xl bg-teal-700 flex items-center justify-center text-white font-black text-lg shrink-0 arabic-text">
+      <div class="flex items-center gap-2 sm:gap-2.5 cursor-pointer select-none whitespace-nowrap shrink-0" onclick="handleBrandTap()">
+        <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-teal-700 flex items-center justify-center text-white font-black text-base sm:text-lg shrink-0 arabic-text">
           ق
         </div>
-        <span class="font-extrabold text-lg tracking-tight text-slate-900 whitespace-nowrap">
+        <span class="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 whitespace-nowrap">
           Qur'an<span class="text-teal-700">CBT</span>
         </span>
       </div>
 
       <!-- Info Peran & Aksi Sesi Aktif -->
-      <div class="flex items-center gap-2 sm:gap-2.5 shrink-0">
-        <span id="role-badge" class="hidden text-xs font-bold text-slate-600 max-w-[140px] sm:max-w-none truncate whitespace-nowrap"></span>
+      <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink">
+        <span id="role-badge" class="hidden text-[11px] sm:text-xs font-bold text-slate-600 max-w-[110px] sm:max-w-[260px] truncate whitespace-nowrap"></span>
 
         <button id="host-blocked-btn" type="button" onclick="hostOpenBlockedAccounts()" title="Menu Akun Terblokir & Notifikasi Pelanggaran Minimize"
-          class="hidden min-h-[40px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5">
+          class="hidden min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5">
           <span>🔒</span>
           <span class="hidden sm:inline">Akun Terblokir</span>
           <span id="host-blocked-badge" class="px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-black tabular-nums">0</span>
         </button>
 
-        <button id="sound-toggle-btn" onclick="toggleSound()" title="Aktif/Nonaktifkan Suara" aria-label="Aktif atau Nonaktifkan Suara"
-          class="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200/80 text-slate-700 transition text-sm font-semibold flex items-center justify-center shrink-0">
+        <button id="sound-toggle-btn" type="button" onclick="toggleSound()" title="Aktif/Nonaktifkan Suara" aria-label="Aktif atau Nonaktifkan Suara"
+          class="min-h-[40px] min-w-[40px] w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200/80 text-slate-700 transition text-sm font-semibold flex items-center justify-center shrink-0">
           <span id="sound-icon">🔊</span>
         </button>
 
-        <button id="home-btn" onclick="confirmGoHome()"
-          class="hidden min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-rose-600 hover:text-white hover:border-rose-600 border border-slate-200 text-slate-700 transition text-xs sm:text-sm font-bold whitespace-nowrap shrink-0">
-          Keluar
+        <button id="home-btn" type="button" onclick="confirmGoHome()" title="Keluar" aria-label="Keluar"
+          class="hidden min-h-[40px] min-w-[40px] w-10 h-10 rounded-xl bg-slate-100 hover:bg-rose-600 hover:text-white hover:border-rose-600 border border-slate-200 text-slate-700 transition items-center justify-center shrink-0">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
         </button>
       </div>
     </div>
   </header>
 
   <!-- Konten Utama Dinamis -->
-  <main id="app-root" class="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-10 pb-safe flex flex-col justify-center">
+  <main id="app-root" class="flex-1 w-full max-w-6xl mx-auto px-3 sm:px-8 py-4 sm:py-8 pb-safe flex flex-col justify-center">
     <!-- Dirender oleh JavaScript -->
   </main>
 
@@ -1990,6 +1993,8 @@
         loadingQuestions: false,
         progressSyncTimer: null,
         showReview: false,
+        navModalOpen: false,   // Popup melayang daftar nomor soal di layar HP
+        navFilter: 'all',      // 'all' | 'unanswered' | 'answered'
         lockNotice: null,      // { nim, name, reason, lockedAt } jika akun terkunci akibat minimize
         examGuardArmedAt: 0,   // Timestamp saat anti-minimize aktif (jeda stabilisasi awal)
         isLockingOut: false    // Guard agar pelanggaran tidak terpicu ganda
@@ -2407,6 +2412,8 @@
       App.me.examSessionKey = '';
       App.me.loadingQuestions = false;
       App.me.showReview = false;
+      App.me.navModalOpen = false;
+      App.me.navFilter = 'all';
       if (App.me.progressSyncTimer) {
         clearTimeout(App.me.progressSyncTimer);
         App.me.progressSyncTimer = null;
@@ -5965,8 +5972,7 @@
       const unansweredCount = Math.max(0, totalQ - answeredCount);
       const done = isQuestionAnswered(qIdx);
 
-      const navBtn = document.getElementById(`nav-q-btn-${qIdx}`);
-      if (navBtn) {
+      document.querySelectorAll(`[data-nav-q-idx="${qIdx}"]`).forEach((navBtn) => {
         navBtn.classList.toggle('bg-emerald-600', done);
         navBtn.classList.toggle('text-white', done);
         navBtn.classList.toggle('border-emerald-700', done);
@@ -5975,22 +5981,32 @@
         navBtn.classList.toggle('text-slate-800', !done);
         navBtn.classList.toggle('border-slate-300', !done);
         navBtn.classList.toggle('hover:bg-slate-50', !done);
-      }
+      });
       const badgeEl = document.getElementById('current-q-status-badge');
       if (badgeEl) {
-        badgeEl.textContent = done ? '✓ Sudah Dikerjakan' : 'Belum Dikerjakan';
-        badgeEl.className = `px-2.5 py-1 rounded-lg text-xs font-extrabold border ${done ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-white border-slate-300 text-slate-600'}`;
+        badgeEl.textContent = done ? '✓ Sudah dijawab' : 'Belum dijawab';
+        badgeEl.className = `text-xs font-extrabold whitespace-nowrap ${done ? 'text-emerald-700' : 'text-slate-500'}`;
       }
       const topCounter = document.getElementById('cbt-answered-counter');
       if (topCounter) topCounter.textContent = `Terjawab ${answeredCount}/${totalQ}`;
-      const navHeader = document.getElementById('cbt-nav-header-count');
-      if (navHeader) navHeader.textContent = `${answeredCount}/${totalQ} Terjawab`;
-      const navDone = document.getElementById('cbt-nav-answered-count');
-      if (navDone) navDone.textContent = String(answeredCount);
-      const navTodo = document.getElementById('cbt-nav-unanswered-count');
-      if (navTodo) navTodo.textContent = String(unansweredCount);
+      document.querySelectorAll('[data-cbt-nav-header-count]').forEach((el) => {
+        el.textContent = `${answeredCount}/${totalQ} Terjawab`;
+      });
+      document.querySelectorAll('[data-cbt-nav-answered-count]').forEach((el) => {
+        el.textContent = String(answeredCount);
+      });
+      document.querySelectorAll('[data-cbt-nav-unanswered-count]').forEach((el) => {
+        el.textContent = String(unansweredCount);
+      });
+      document.querySelectorAll('[data-cbt-fab-ratio]').forEach((el) => {
+        el.textContent = `${answeredCount}/${totalQ}`;
+      });
+      document.querySelectorAll('[data-cbt-fab-rem]').forEach((el) => {
+        el.textContent = unansweredCount > 0 ? `· ${unansweredCount} belum` : '· Lengkap ✓';
+        el.className = `text-[11px] font-bold tabular-nums ${unansweredCount > 0 ? 'text-amber-300' : 'text-emerald-300'}`;
+      });
       const nextBtn = document.getElementById('cbt-next-q-btn');
-      if (nextBtn) nextBtn.textContent = done ? 'Soal Berikutnya →' : 'Lewati Soal →';
+      if (nextBtn) nextBtn.textContent = done ? 'Berikutnya →' : 'Lewati →';
     }
 
     function getStudentAnsweredCount() {
@@ -6222,12 +6238,41 @@
       }, 1800);
     }
 
+    function playerOpenNavPopup(filterMode) {
+      if (App.room.phase !== 'QUESTION' || App.me.submitted) return;
+      SoundFX.click();
+      if (filterMode === 'all' || filterMode === 'unanswered' || filterMode === 'answered') {
+        App.me.navFilter = filterMode;
+      }
+      App.me.navModalOpen = true;
+      render();
+    }
+
+    function playerCloseNavPopup() {
+      if (!App.me.navModalOpen) return;
+      SoundFX.click();
+      App.me.navModalOpen = false;
+      render();
+    }
+
+    function playerSetNavFilter(mode) {
+      if (mode !== 'all' && mode !== 'unanswered' && mode !== 'answered') return;
+      SoundFX.click();
+      App.me.navFilter = mode;
+      render();
+    }
+
     function playerGoToQuestion(idx) {
       if (App.room.phase !== 'QUESTION' || App.me.submitted) return;
       const total = Array.isArray(App.room.questions) ? App.room.questions.length : 0;
       if (total === 0) return;
       const safeIdx = Math.max(0, Math.min(total - 1, Number(idx) || 0));
-      if (safeIdx === App.me.activeQIndex) return;
+      const wasPopupOpen = Boolean(App.me.navModalOpen);
+      App.me.navModalOpen = false;
+      if (safeIdx === App.me.activeQIndex) {
+        if (wasPopupOpen) render();
+        return;
+      }
       SoundFX.click();
       App.me.activeQIndex = safeIdx;
       saveStudentExamDraft();
@@ -7497,10 +7542,16 @@
       if (App.screen === 'LANDING' || App.screen === 'HOST_LOGIN') {
         if (header) header.classList.add('hidden');
         if (roleBadge) roleBadge.classList.add('hidden');
-        if (homeBtn) homeBtn.classList.add('hidden');
+        if (homeBtn) {
+          homeBtn.classList.add('hidden');
+          homeBtn.classList.remove('flex');
+        }
       } else {
         if (header) header.classList.remove('hidden');
-        if (homeBtn) homeBtn.classList.remove('hidden');
+        if (homeBtn) {
+          homeBtn.classList.remove('hidden');
+          homeBtn.classList.add('flex');
+        }
         if (roleBadge) {
           roleBadge.classList.remove('hidden');
           roleBadge.textContent = App.role === 'HOST'
@@ -9375,19 +9426,19 @@
         const tfIcons = ['✓', '✕'];
         answerControlsHtml = `
           <div class="space-y-3">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
               ${(qObj.options || ['Benar (صَحِيحٌ)', 'Salah (خَطَأٌ)']).map((opt, idx) => {
                 const isSelected = currentIsAnswered && Number(currentAns) === idx;
                 return `
                   <button type="button" onclick="playerSelectOption(${activeIdx}, ${idx})"
-                    class="w-full min-h-[76px] rounded-2xl p-4 border-2 flex items-center justify-between gap-3 text-left transition ${isSelected ? 'bg-emerald-50 border-emerald-600 text-emerald-950 shadow-sm' : 'bg-white border-slate-200 hover:border-teal-400 hover:bg-slate-50 text-slate-800'}">
+                    class="w-full min-h-[60px] sm:min-h-[72px] rounded-2xl px-3.5 py-3 sm:p-4 border-2 flex items-center justify-between gap-2.5 sm:gap-3 text-left transition ${isSelected ? 'bg-emerald-50 border-emerald-600 text-emerald-950 shadow-sm' : 'bg-white border-slate-200 hover:border-teal-400 hover:bg-slate-50 text-slate-800'}">
                     <div class="flex items-center gap-3 min-w-0">
-                      <span class="w-10 h-10 rounded-xl flex items-center justify-center font-black text-lg shrink-0 ${isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}">
+                      <span class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center font-black text-base sm:text-lg shrink-0 ${isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'}">
                         ${tfIcons[idx]}
                       </span>
-                      <span class="font-bold text-base sm:text-lg leading-snug">${escapeHtml(opt)}</span>
+                      <span class="font-bold text-sm sm:text-lg leading-snug">${escapeHtml(opt)}</span>
                     </div>
-                    ${isSelected ? '<span class="text-xs font-extrabold text-emerald-700 shrink-0">✓ Dipilih</span>' : ''}
+                    ${isSelected ? '<span class="text-xs font-extrabold text-emerald-700 shrink-0">✓<span class="hidden sm:inline"> Dipilih</span></span>' : ''}
                   </button>
                 `;
               }).join('')}
@@ -9404,23 +9455,23 @@
       } else {
         const letters = ['A', 'B', 'C', 'D'];
         answerControlsHtml = `
-          <div class="space-y-3">
-            <div class="space-y-2.5">
+          <div class="space-y-2.5 sm:space-y-3">
+            <div class="space-y-2 sm:space-y-2.5">
               ${(qObj.options || []).map((opt, idx) => {
                 const isSelected = currentIsAnswered && Number(currentAns) === idx;
                 const isArabicOpt = /[\u0600-\u06FF]/.test(opt);
                 return `
                   <button type="button" onclick="playerSelectOption(${activeIdx}, ${idx})"
-                    class="w-full min-h-[58px] rounded-2xl px-4 py-3.5 border-2 flex items-center justify-between gap-3 text-left transition ${isSelected ? 'bg-emerald-50 border-emerald-600 text-emerald-950 shadow-sm' : 'bg-white border-slate-200 hover:border-teal-400 hover:bg-slate-50 text-slate-800'}">
-                    <div class="flex items-center gap-3.5 min-w-0">
-                      <span class="w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm shrink-0 ${isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'}">
+                    class="w-full min-h-[52px] sm:min-h-[58px] rounded-2xl px-3.5 py-3 sm:px-4 sm:py-3.5 border-2 flex items-center justify-between gap-2.5 sm:gap-3 text-left transition ${isSelected ? 'bg-emerald-50 border-emerald-600 text-emerald-950 shadow-sm' : 'bg-white border-slate-200 hover:border-teal-400 hover:bg-slate-50 text-slate-800'}">
+                    <div class="flex items-center gap-3 sm:gap-3.5 min-w-0">
+                      <span class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center font-black text-xs sm:text-sm shrink-0 ${isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'}">
                         ${letters[idx] || (idx + 1)}
                       </span>
-                      <span class="font-semibold text-sm sm:text-base leading-snug ${isArabicOpt ? 'arabic-text text-xl sm:text-2xl' : ''}">
+                      <span class="font-semibold text-[13.5px] sm:text-base leading-snug ${isArabicOpt ? 'arabic-text text-xl sm:text-2xl' : ''}">
                         ${escapeHtml(opt)}
                       </span>
                     </div>
-                    ${isSelected ? '<span class="text-xs font-extrabold text-emerald-700 shrink-0">✓ Dipilih</span>' : ''}
+                    ${isSelected ? '<span class="text-xs font-extrabold text-emerald-700 shrink-0">✓<span class="hidden sm:inline"> Dipilih</span></span>' : ''}
                   </button>
                 `;
               }).join('')}
@@ -9436,183 +9487,218 @@
         `;
       }
 
+      // Helper render isi grid nomor soal (dipakai bersama oleh sidebar desktop & popup melayang HP)
+      const renderNavGridAndControlsHTML = (isPopup) => {
+        const navFilter = App.me.navFilter || 'all';
+        const objIndices = [];
+        const isianIndices = [];
+        questions.forEach((item, idx) => {
+          const done = isQuestionAnswered(idx);
+          if (navFilter === 'unanswered' && done) return;
+          if (navFilter === 'answered' && !done) return;
+          if (getQuestionType(item) === 'isian') isianIndices.push(idx);
+          else objIndices.push(idx);
+        });
+
+        const totalShown = objIndices.length + isianIndices.length;
+
+        const renderNavBtn = (i) => {
+          const done = isQuestionAnswered(i);
+          const isCur = i === activeIdx;
+          const fillCls = done
+            ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
+            : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50 hover:border-slate-400';
+          const ringCls = isCur ? 'ring-2 ring-offset-2 ring-teal-700 font-black scale-[1.03]' : 'font-bold';
+          return `
+            <button data-nav-q-idx="${i}" type="button" onclick="playerGoToQuestion(${i})"
+              aria-label="Soal nomor ${i + 1}${done ? ', sudah dikerjakan' : ', belum dikerjakan'}"
+              class="min-h-[44px] h-11 rounded-xl border-2 text-xs sm:text-sm tabular-nums transition flex items-center justify-center ${fillCls} ${ringCls}">
+              ${i + 1}
+            </button>
+          `;
+        };
+
+        const filterTabsHtml = `
+          <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100">
+            <button type="button" onclick="playerSetNavFilter('all')"
+              class="min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap tabular-nums ${navFilter === 'all' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
+              Semua (${totalQ})
+            </button>
+            <button type="button" onclick="playerSetNavFilter('unanswered')"
+              class="min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap tabular-nums ${navFilter === 'unanswered' ? 'bg-white text-amber-800 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
+              Belum (<span data-cbt-nav-unanswered-count>${unansweredCount}</span>)
+            </button>
+            <button type="button" onclick="playerSetNavFilter('answered')"
+              class="min-h-[38px] px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition whitespace-nowrap tabular-nums ${navFilter === 'answered' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}">
+              Sudah (<span data-cbt-nav-answered-count>${answeredCount}</span>)
+            </button>
+          </div>
+        `;
+
+        const gridBodyHtml = totalShown === 0 ? `
+          <div class="py-8 px-4 text-center rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
+            <p class="text-sm font-extrabold ${navFilter === 'unanswered' ? 'text-emerald-700' : 'text-slate-700'}">
+              ${navFilter === 'unanswered' ? '✓ Semua soal sudah dikerjakan!' : 'Belum ada soal yang dijawab'}
+            </p>
+            <p class="text-xs text-slate-500">
+              ${navFilter === 'unanswered' ? 'Anda dapat memeriksa ulang jawaban atau langsung mengumpulkan ujian.' : 'Ketuk salah satu nomor soal pada tab Semua untuk mulai mengerjakan.'}
+            </p>
+          </div>
+        ` : `
+          <div class="space-y-4">
+            ${objIndices.length > 0 ? `
+              <div class="space-y-2">
+                <p class="text-[11px] font-extrabold text-slate-500">
+                  Bagian A · Objektif (${objIndices.length} Soal)
+                </p>
+                <div class="grid ${isPopup ? 'grid-cols-5 sm:grid-cols-6 gap-2' : 'grid-cols-5 gap-1.5'}">
+                  ${objIndices.map(renderNavBtn).join('')}
+                </div>
+              </div>
+            ` : ''}
+            ${isianIndices.length > 0 ? `
+              <div class="space-y-2 ${objIndices.length > 0 ? 'pt-3 border-t border-slate-200/70' : ''}">
+                <p class="text-[11px] font-extrabold text-sky-700">
+                  Bagian B · Isian Singkat (${isianIndices.length} Soal)
+                </p>
+                <div class="grid ${isPopup ? 'grid-cols-5 sm:grid-cols-6 gap-2' : 'grid-cols-5 gap-1.5'}">
+                  ${isianIndices.map(renderNavBtn).join('')}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+
+        const legendHtml = `
+          <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[11px] text-slate-600">
+            <span class="inline-flex items-center gap-1.5 font-semibold">
+              <span class="w-3.5 h-3.5 rounded bg-emerald-600 border border-emerald-700 inline-block shrink-0"></span>
+              Sudah (<span data-cbt-nav-answered-count class="font-extrabold text-emerald-700 tabular-nums">${answeredCount}</span>)
+            </span>
+            <span class="inline-flex items-center gap-1.5 font-semibold">
+              <span class="w-3.5 h-3.5 rounded bg-white border-2 border-slate-300 inline-block shrink-0"></span>
+              Belum (<span data-cbt-nav-unanswered-count class="font-extrabold text-slate-800 tabular-nums">${unansweredCount}</span>)
+            </span>
+            <span class="inline-flex items-center gap-1.5 font-semibold">
+              <span class="w-3.5 h-3.5 rounded bg-white border-2 border-slate-300 ring-2 ring-teal-700 inline-block shrink-0"></span>
+              Aktif (#${activeIdx + 1})
+            </span>
+          </div>
+        `;
+
+        return { filterTabsHtml, gridBodyHtml, legendHtml };
+      };
+
+      const desktopNav = renderNavGridAndControlsHTML(false);
+      const popupNav = App.me.navModalOpen ? renderNavGridAndControlsHTML(true) : null;
+
       return `
-        <div class="w-full space-y-5 animate-pop pb-8">
-          <!-- Bar Atas Ujian CBT: Info Paket, Progres & Timer Global Seluruh Soal -->
-          <div class="glass-card rounded-2xl px-4 sm:px-6 py-3.5 space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="min-w-0">
+        <div class="w-full space-y-3.5 sm:space-y-5 animate-pop pb-24 lg:pb-8">
+          <!-- Bar Atas Ujian CBT Ringkas & Proporsional di HP -->
+          <div class="glass-card rounded-2xl px-3.5 sm:px-5 py-3 space-y-2">
+            <div class="flex items-center justify-between gap-2.5">
+              <div class="min-w-0 flex-1">
                 <p class="text-[11px] sm:text-xs font-bold text-teal-700 truncate">${escapeHtml(packTitle)}</p>
-                <div class="flex items-center gap-2.5 text-xs sm:text-sm font-extrabold text-slate-900 tabular-nums">
-                  <span>Soal ${activeIdx + 1} dari ${totalQ}</span>
-                  <span class="text-slate-300">·</span>
-                  <span id="cbt-answered-counter" class="text-emerald-700">Terjawab ${answeredCount}/${totalQ}</span>
+                <div class="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-slate-900 tabular-nums">
+                  <span class="whitespace-nowrap">Soal ${activeIdx + 1}/${totalQ}</span>
+                  <span class="text-slate-300" aria-hidden="true">·</span>
+                  <span id="cbt-answered-counter" class="text-emerald-700 whitespace-nowrap">Terjawab ${answeredCount}/${totalQ}</span>
                 </div>
               </div>
 
-              <div class="flex items-center gap-2.5 bg-slate-100 px-3.5 py-2 rounded-xl border border-slate-200/80 shrink-0">
-                <span class="text-xs font-bold text-slate-500">Sisa Waktu:</span>
-                <span id="live-timer-text" class="text-xl sm:text-2xl font-black tabular-nums ${App.room.timeLeft <= 60 ? 'text-rose-600' : App.room.timeLeft <= 300 ? 'text-amber-600' : 'text-teal-800'}">
+              <div class="flex items-center gap-1.5 sm:gap-2 bg-slate-100 px-2.5 sm:px-3.5 py-1.5 rounded-xl border border-slate-200/80 shrink-0">
+                <span class="hidden sm:inline text-xs font-bold text-slate-500">Sisa:</span>
+                <span id="live-timer-text" class="text-base sm:text-xl font-black tabular-nums ${App.room.timeLeft <= 60 ? 'text-rose-600' : App.room.timeLeft <= 300 ? 'text-amber-600' : 'text-teal-800'}">
                   ${formatDurationMMSS(App.room.timeLeft)}
                 </span>
               </div>
             </div>
 
-            <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+            <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
               <div id="live-timer-bar" class="h-full bg-gradient-to-r from-teal-600 via-emerald-500 to-amber-500 transition-all duration-1000 ease-linear" style="width: ${pctTime}%"></div>
             </div>
 
-            <div class="flex items-center gap-2 rounded-xl bg-amber-50 border border-amber-200/90 px-3 py-2 text-[11px] sm:text-xs text-amber-900">
-              <span class="shrink-0">🛡️</span>
-              <span><strong>Mode Pengawasan &amp; Soal Acak Aktif:</strong> Urutan soal dan pilihan jawaban diacak unik per mahasiswa. Jangan minimize jendela, pindah tab, atau keluar aplikasi karena akun otomatis logout, jawaban direset, dan terkunci hingga direset Dosen.</span>
-            </div>
+            <p class="text-[11px] sm:text-xs text-amber-900 bg-amber-50 border border-amber-200/80 rounded-xl px-2.5 py-1.5 leading-snug">
+              <strong>Pengawasan aktif:</strong> Jangan minimize atau pindah tab, akun akan otomatis logout dan jawaban direset.
+            </p>
           </div>
 
-          <!-- Workspace CBT 2 Kolom: Kiri Lembar Soal, Kanan Navigasi Soal (Hijau / Putih) -->
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <!-- Workspace CBT: HP 1 Kolom Bersih (+ Popup Melayang), Desktop 2 Kolom -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
             <!-- Kolom Kiri: Lembar Soal Aktif -->
-            <div class="lg:col-span-8 space-y-5">
-              <div class="glass-card rounded-3xl p-5 sm:p-7 space-y-5">
-                <div class="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-slate-200/80">
-                  <div class="flex items-center gap-2 flex-wrap">
-                    <span class="px-3 py-1 rounded-xl bg-slate-900 text-white text-xs font-black tabular-nums">
-                      Soal #${activeIdx + 1}
-                    </span>
-                    <span class="px-2.5 py-1 rounded-xl border text-xs font-bold ${typeMeta.cls}">
-                      ${typeMeta.label}
-                    </span>
-                    ${qObj.topic ? `<span class="px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 text-xs font-bold">${escapeHtml(qObj.topic)}</span>` : ''}
+            <div class="lg:col-span-8 space-y-3.5 sm:space-y-5">
+              <div class="glass-card rounded-2xl sm:rounded-3xl p-4 sm:p-7 space-y-4 sm:space-y-5">
+                <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/80">
+                  <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 text-xs">
+                    <span class="font-black text-slate-900 tabular-nums whitespace-nowrap">Soal #${activeIdx + 1}</span>
+                    <span class="text-slate-300" aria-hidden="true">·</span>
+                    <span class="font-semibold text-slate-500 truncate">${typeMeta.label}</span>
+                    ${qObj.topic ? `<span class="hidden sm:inline text-slate-300" aria-hidden="true">·</span><span class="hidden sm:inline text-slate-500 font-medium truncate">${escapeHtml(qObj.topic)}</span>` : ''}
                   </div>
-                  <span id="current-q-status-badge" class="px-2.5 py-1 rounded-lg text-xs font-extrabold border ${currentIsAnswered ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-white border-slate-300 text-slate-600'}">
-                    ${currentIsAnswered ? '✓ Sudah Dikerjakan' : 'Belum Dikerjakan'}
+                  <span id="current-q-status-badge" class="text-xs font-extrabold whitespace-nowrap shrink-0 ${currentIsAnswered ? 'text-emerald-700' : 'text-slate-500'}">
+                    ${currentIsAnswered ? '✓ Sudah dijawab' : 'Belum dijawab'}
                   </span>
                 </div>
 
                 ${qObj.arabic ? `
-                  <div class="bg-teal-50/75 border border-teal-100 rounded-2xl px-5 py-4 text-center">
-                    <p class="arabic-text text-2xl sm:text-4xl text-teal-950 leading-loose" dir="rtl">
+                  <div class="bg-teal-50/75 border border-teal-100 rounded-2xl px-3.5 sm:px-5 py-3 sm:py-4 text-center">
+                    <p class="arabic-text text-xl sm:text-3xl text-teal-950 leading-[2] sm:leading-loose" dir="rtl">
                       ${escapeHtml(qObj.arabic)}
                     </p>
                   </div>
                 ` : ''}
 
-                <h2 class="text-base sm:text-xl font-bold text-slate-900 leading-relaxed">
+                <h2 class="text-[15px] sm:text-xl font-bold text-slate-900 leading-relaxed">
                   ${escapeHtml(qObj.q)}
                 </h2>
 
-                <div class="pt-1">
+                <div class="pt-0.5">
                   ${answerControlsHtml}
                 </div>
               </div>
 
-              <!-- Kontrol Pindah / Lewati Soal -->
-              <div class="flex flex-wrap items-center justify-between gap-3">
+              <!-- Kontrol Pindah / Lewati Soal (Proporsional 2 Kolom di HP) -->
+              <div class="grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2.5 sm:gap-3">
                 <button type="button" onclick="playerPrevQuestion()" ${activeIdx === 0 ? 'disabled' : ''}
-                  class="min-h-[48px] px-5 py-2.5 rounded-2xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs sm:text-sm transition disabled:opacity-40 disabled:cursor-not-allowed">
+                  class="min-h-[48px] px-4 sm:px-5 py-2.5 rounded-2xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs sm:text-sm transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed">
                   ← Sebelumnya
                 </button>
 
-                <div class="flex items-center gap-2.5 ml-auto">
-                  ${activeIdx + 1 < totalQ ? `
-                    <button id="cbt-next-q-btn" type="button" onclick="playerNextQuestion()"
-                      class="btn-3d min-h-[48px] px-6 py-2.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs sm:text-sm shadow-[0_4px_0_#115e59] transition">
-                      ${currentIsAnswered ? 'Soal Berikutnya →' : 'Lewati Soal →'}
-                    </button>
-                  ` : `
-                    <button type="button" onclick="confirmPlayerSubmitExam()"
-                      class="btn-3d min-h-[48px] px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm shadow-[0_4px_0_#047857] transition">
-                      ✓ Selesai &amp; Kumpulkan
-                    </button>
-                  `}
-                </div>
+                ${activeIdx + 1 < totalQ ? `
+                  <button id="cbt-next-q-btn" type="button" onclick="playerNextQuestion()"
+                    class="btn-3d min-h-[48px] px-4 sm:px-6 py-2.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs sm:text-sm shadow-[0_4px_0_#115e59] transition whitespace-nowrap">
+                    ${currentIsAnswered ? 'Berikutnya →' : 'Lewati →'}
+                  </button>
+                ` : `
+                  <button type="button" onclick="confirmPlayerSubmitExam()"
+                    class="btn-3d min-h-[48px] px-4 sm:px-6 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm shadow-[0_4px_0_#047857] transition whitespace-nowrap">
+                    ✓ Kumpulkan
+                  </button>
+                `}
               </div>
             </div>
 
-            <!-- Kolom Kanan: Panel Navigasi Soal (Hijau = Sudah Dikerjakan, Putih = Belum Dikerjakan) -->
-            <aside class="lg:col-span-4 lg:sticky lg:top-20">
+            <!-- Kolom Kanan (Khusus Desktop lg+): Panel Navigasi Soal -->
+            <aside class="hidden lg:block lg:col-span-4 lg:sticky lg:top-20">
               <div class="glass-card rounded-3xl p-5 space-y-4">
                 <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/80">
                   <h3 class="font-black text-base text-slate-900">Navigasi Soal</h3>
-                  <span id="cbt-nav-header-count" class="text-xs font-extrabold text-emerald-700 tabular-nums">
+                  <span data-cbt-nav-header-count class="text-xs font-extrabold text-emerald-700 tabular-nums">
                     ${answeredCount}/${totalQ} Terjawab
                   </span>
                 </div>
 
-                <!-- Grid Nomor Soal (Terpisah Rapi: Objektif & Isian) -->
-                ${(() => {
-                  const objIndices = [];
-                  const isianIndices = [];
-                  questions.forEach((item, idx) => {
-                    if (getQuestionType(item) === 'isian') isianIndices.push(idx);
-                    else objIndices.push(idx);
-                  });
+                ${desktopNav.filterTabsHtml}
 
-                  const renderNavBtn = (i) => {
-                    const done = isQuestionAnswered(i);
-                    const isCur = i === activeIdx;
-                    const fillCls = done
-                      ? 'bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700'
-                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50 hover:border-slate-400';
-                    const ringCls = isCur ? 'ring-2 ring-offset-2 ring-teal-700 font-black scale-[1.03]' : 'font-bold';
-                    return `
-                      <button id="nav-q-btn-${i}" type="button" onclick="playerGoToQuestion(${i})"
-                        aria-label="Soal nomor ${i + 1}${done ? ', sudah dikerjakan' : ', belum dikerjakan'}"
-                        class="h-10 rounded-xl border-2 text-xs sm:text-sm tabular-nums transition flex items-center justify-center ${fillCls} ${ringCls}">
-                        ${i + 1}
-                      </button>
-                    `;
-                  };
-
-                  return `
-                    <div class="max-h-[360px] overflow-y-auto pr-1 space-y-4">
-                      ${objIndices.length > 0 ? `
-                        <div class="space-y-2">
-                          <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                            Bagian A · Objektif (${objIndices.length} Soal)
-                          </p>
-                          <div class="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-5 gap-1.5">
-                            ${objIndices.map(renderNavBtn).join('')}
-                          </div>
-                        </div>
-                      ` : ''}
-                      ${isianIndices.length > 0 ? `
-                        <div class="space-y-2 pt-2 border-t border-slate-200/70">
-                          <p class="text-[11px] font-extrabold uppercase tracking-wider text-sky-700">
-                            Bagian B · Isian Singkat (${isianIndices.length} Soal)
-                          </p>
-                          <div class="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-5 gap-1.5">
-                            ${isianIndices.map(renderNavBtn).join('')}
-                          </div>
-                        </div>
-                      ` : ''}
-                    </div>
-                  `;
-                })()}
-
-                <!-- Keterangan Warna Status Navigasi -->
-                <div class="pt-3 border-t border-slate-200/80 space-y-2 text-xs text-slate-600">
-                  <div class="flex items-center justify-between">
-                    <span class="flex items-center gap-2 font-semibold">
-                      <span class="w-4 h-4 rounded-md bg-emerald-600 border border-emerald-700 inline-block shrink-0"></span>
-                      Sudah dikerjakan
-                    </span>
-                    <span id="cbt-nav-answered-count" class="font-extrabold text-emerald-700 tabular-nums">${answeredCount}</span>
-                  </div>
-                  <div class="flex items-center justify-between">
-                    <span class="flex items-center gap-2 font-semibold">
-                      <span class="w-4 h-4 rounded-md bg-white border-2 border-slate-300 inline-block shrink-0"></span>
-                      Belum dikerjakan
-                    </span>
-                    <span id="cbt-nav-unanswered-count" class="font-extrabold text-slate-700 tabular-nums">${unansweredCount}</span>
-                  </div>
-                  <div class="flex items-center gap-2 text-[11px] text-slate-500 pt-1">
-                    <span class="w-4 h-4 rounded-md bg-white border-2 border-slate-300 ring-2 ring-teal-700 inline-block shrink-0"></span>
-                    <span>Sedang dibuka (Soal #${activeIdx + 1})</span>
-                  </div>
+                <div class="max-h-[340px] overflow-y-auto pr-1">
+                  ${desktopNav.gridBodyHtml}
                 </div>
 
-                <!-- Tombol Kumpulkan Ujian -->
-                <div class="pt-2">
+                <div class="pt-3 border-t border-slate-200/80">
+                  ${desktopNav.legendHtml}
+                </div>
+
+                <div class="pt-1">
                   <button type="button" onclick="confirmPlayerSubmitExam()"
                     class="btn-3d w-full min-h-[48px] py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-[0_4px_0_#047857] transition">
                     ✓ Selesai &amp; Kumpulkan Ujian
@@ -9621,6 +9707,70 @@
               </div>
             </aside>
           </div>
+
+          <!-- Tombol Melayang Navigasi Nomor Soal (Khusus HP / Tablet < lg) -->
+          <div class="fixed right-3.5 z-40 lg:hidden" style="bottom: max(1rem, env(safe-area-inset-bottom));">
+            <button type="button" onclick="playerOpenNavPopup()" aria-label="Buka daftar nomor soal"
+              class="btn-3d min-h-[48px] px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white shadow-xl shadow-slate-900/25 border border-white/15 flex items-center gap-2.5 transition whitespace-nowrap">
+              <svg class="w-4 h-4 text-teal-300 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+              </svg>
+              <span class="text-xs font-extrabold">Soal <span data-cbt-fab-ratio class="tabular-nums">${answeredCount}/${totalQ}</span></span>
+              <span data-cbt-fab-rem class="text-[11px] font-bold tabular-nums ${unansweredCount > 0 ? 'text-amber-300' : 'text-emerald-300'}">
+                ${unansweredCount > 0 ? `· ${unansweredCount} belum` : '· Lengkap ✓'}
+              </span>
+            </button>
+          </div>
+
+          <!-- Popup Melayang Daftar Nomor Soal & Filter Belum Dikerjakan -->
+          ${App.me.navModalOpen && popupNav ? `
+            <div id="cbt-nav-popup" onclick="if (event.target === this) playerCloseNavPopup()"
+              class="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <div class="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[84dvh] flex flex-col overflow-hidden animate-sheet-up">
+                <!-- Pegangan Tarik Mobile -->
+                <div class="w-10 h-1.5 rounded-full bg-slate-300 mx-auto mt-2.5 sm:hidden shrink-0"></div>
+
+                <!-- Header Popup -->
+                <div class="px-4 sm:px-5 pt-3 pb-3 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+                  <div class="min-w-0">
+                    <h3 class="text-base font-black text-slate-900">Daftar Nomor Soal</h3>
+                    <p class="text-xs text-slate-500 font-semibold tabular-nums">
+                      Total ${totalQ} soal · <span class="text-emerald-700 font-bold">${answeredCount} sudah</span> · <span class="${unansweredCount > 0 ? 'text-amber-700 font-bold' : 'text-slate-600'}">${unansweredCount} belum</span>
+                    </p>
+                  </div>
+                  <button type="button" onclick="playerCloseNavPopup()" aria-label="Tutup daftar soal"
+                    class="min-h-[40px] min-w-[40px] w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition shrink-0">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="18" y1="6" x2="6" y2="18"></line>
+                      <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                  </button>
+                </div>
+
+                <!-- Filter Semua / Belum / Sudah -->
+                <div class="px-4 sm:px-5 pt-3 pb-2 shrink-0">
+                  ${popupNav.filterTabsHtml}
+                </div>
+
+                <!-- Grid Nomor Soal Scrollable -->
+                <div class="flex-1 overflow-y-auto px-4 sm:px-5 py-2.5">
+                  ${popupNav.gridBodyHtml}
+                </div>
+
+                <!-- Footer Popup: Legenda & Tombol Kumpulkan -->
+                <div class="px-4 sm:px-5 py-3.5 pb-safe border-t border-slate-200/80 bg-slate-50/90 space-y-3 shrink-0">
+                  ${popupNav.legendHtml}
+                  <button type="button" onclick="playerCloseNavPopup(); confirmPlayerSubmitExam();"
+                    class="btn-3d w-full min-h-[48px] py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-[0_4px_0_#047857] transition">
+                    ✓ Selesai &amp; Kumpulkan Ujian
+                  </button>
+                </div>
+              </div>
+            </div>
+          ` : ''}
         </div>
       `;
     }
