@@ -660,13 +660,17 @@ const LEGACY_REMOVED_PACK_IDS = ['pack1', 'pack2', 'pack3', 'pack4', 'sq_pack2',
 
 class QuranCbtFirebaseBridge {
   private unsubscribers: Unsubscribe[] = [];
-  private liveUnsubs: Unsubscribe[] = [];
+  private subscribedPackIds = new Set<string>();
+  private studentLiveUnsubs: Unsubscribe[] = [];
+  private hostPlayerUnsubs = new Map<string, Unsubscribe>();
   private activeLiveRoomCreatedPins = new Set<string>();
   private liveRoomHostSecrets = new Map<string, { hostUid: string; hostKey: string }>();
   private liveWriteQueue: Promise<unknown> = Promise.resolve();
   private packWriteQueue: Promise<unknown> = Promise.resolve();
   private statusListeners: Array<(status: FirebaseSyncStatus) => void> = [];
-  private packsCallback: ((packId: string, questions: AppQuestion[]) => void) | null = null;
+  private packsCallback:
+    | ((packId: string, questions: AppQuestion[], packMeta?: Partial<AppPack>) => void)
+    | null = null;
   private defaultPacksRef: Record<string, AppPack> | null = null;
   private status: FirebaseSyncStatus = {
     connected: false,
@@ -786,6 +790,7 @@ class QuranCbtFirebaseBridge {
       }
     }
     this.unsubscribers = [];
+    this.subscribedPackIds.clear();
   }
 
   async signInWithGoogle(): Promise<FirebaseAuthSnapshot> {
@@ -819,7 +824,11 @@ class QuranCbtFirebaseBridge {
 
   registerDefaultPacks(
     defaultPacks: Record<string, AppPack>,
-    onPackQuestionsUpdated: (packId: string, questions: AppQuestion[]) => void
+    onPackQuestionsUpdated: (
+      packId: string,
+      questions: AppQuestion[],
+      packMeta?: Partial<AppPack>
+    ) => void
   ) {
     this.defaultPacksRef = defaultPacks;
     this.packsCallback = onPackQuestionsUpdated;
@@ -828,9 +837,54 @@ class QuranCbtFirebaseBridge {
     }
   }
 
+  private subscribeSinglePack(
+    packId: string,
+    onPackQuestionsUpdated: (
+      packId: string,
+      questions: AppQuestion[],
+      packMeta?: Partial<AppPack>
+    ) => void,
+    packMeta?: Partial<AppPack>
+  ): void {
+    const safePackId = sanitizeId(packId, 64, 'pack');
+    if (this.subscribedPackIds.has(safePackId)) return;
+    this.subscribedPackIds.add(safePackId);
+
+    const questionsPath = `quizPacks/${safePackId}/questions`;
+    const colRef = collection(db, 'quizPacks', safePackId, 'questions');
+    const unsub = onSnapshot(
+      colRef,
+      (snapshot) => {
+        const list: AppQuestion[] = snapshot.docs
+          .map((d) => firestoreDocToAppQuestion(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+        onPackQuestionsUpdated(safePackId, list, packMeta);
+        this.updateStatus({
+          connected: true,
+          syncing: false,
+          seeded: true,
+          error: null,
+          lastSyncedAt: Date.now(),
+        });
+      },
+      (error) => {
+        this.updateStatus({
+          syncing: false,
+          error: extractReadableError(error),
+        });
+        handleFirestoreError(error, OperationType.LIST, questionsPath);
+      }
+    );
+    this.unsubscribers.push(unsub);
+  }
+
   async startSync(
     defaultPacks: Record<string, AppPack>,
-    onPackQuestionsUpdated: (packId: string, questions: AppQuestion[]) => void
+    onPackQuestionsUpdated: (
+      packId: string,
+      questions: AppQuestion[],
+      packMeta?: Partial<AppPack>
+    ) => void
   ): Promise<void> {
     const user = auth.currentUser;
     if (!user) return;
@@ -841,38 +895,56 @@ class QuranCbtFirebaseBridge {
     this.updateStatus({ syncing: true, error: null });
 
     try {
-      // Seed missing packs & backfill missing default questions (up to 25/pack) atomically
+      // Seed missing packs & backfill missing default questions atomically
       await this.enqueuePackWrite(() => this.seedMissingPacks(defaultPacks, user.uid));
 
-      // Attach real-time listeners per pack subcollection
-      const packIds = Object.keys(defaultPacks);
-      for (const packId of packIds) {
-        const questionsPath = `quizPacks/${packId}/questions`;
-        const colRef = collection(db, 'quizPacks', packId, 'questions');
-        const unsub = onSnapshot(
-          colRef,
-          (snapshot) => {
-            const list: AppQuestion[] = snapshot.docs
-              .map((d) => firestoreDocToAppQuestion(d.id, d.data() as Record<string, unknown>))
-              .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
-            onPackQuestionsUpdated(packId, list);
-            this.updateStatus({
-              connected: true,
-              syncing: false,
-              seeded: true,
-              error: null,
-              lastSyncedAt: Date.now(),
-            });
-          },
-          (error) => {
-            this.updateStatus({
-              syncing: false,
-              error: extractReadableError(error),
-            });
-            handleFirestoreError(error, OperationType.LIST, questionsPath);
-          }
-        );
-        this.unsubscribers.push(unsub);
+      // Attach real-time listeners for default packs
+      for (const [packId, pack] of Object.entries(defaultPacks)) {
+        this.subscribeSinglePack(packId, onPackQuestionsUpdated, {
+          id: packId,
+          title: pack.title,
+          subtitle: pack.subtitle,
+          badge: pack.badge,
+          themeColor: pack.themeColor,
+        });
+      }
+
+      // Discover and subscribe to any custom / AI packs already stored in Firestore
+      try {
+        let packDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+        try {
+          const allSnap = await getDocs(collection(db, 'quizPacks'));
+          packDocs = allSnap.docs.map((d) => ({
+            id: d.id,
+            data: d.data() as Record<string, unknown>,
+          }));
+        } catch {
+          const ownedSnap = await getDocs(
+            query(
+              collection(db, 'quizPacks'),
+              where('ownerId', '==', sanitizeId(user.uid, 128, 'admin'))
+            )
+          );
+          packDocs = ownedSnap.docs.map((d) => ({
+            id: d.id,
+            data: d.data() as Record<string, unknown>,
+          }));
+        }
+
+        for (const pDoc of packDocs) {
+          if (LEGACY_REMOVED_PACK_IDS.includes(pDoc.id)) continue;
+          if (defaultPacks[pDoc.id]) continue;
+          const packMeta: Partial<AppPack> = {
+            id: pDoc.id,
+            title: typeof pDoc.data.title === 'string' ? pDoc.data.title : pDoc.id,
+            subtitle: typeof pDoc.data.subtitle === 'string' ? pDoc.data.subtitle : 'Paket Soal CBT',
+            badge: typeof pDoc.data.badge === 'string' ? pDoc.data.badge : 'CBT',
+            themeColor: typeof pDoc.data.themeColor === 'string' ? pDoc.data.themeColor : 'teal',
+          };
+          this.subscribeSinglePack(pDoc.id, onPackQuestionsUpdated, packMeta);
+        }
+      } catch (listErr) {
+        console.warn('Firestore custom packs discovery warning:', listErr);
       }
     } catch (err) {
       const msg = extractReadableError(err);
@@ -1233,6 +1305,43 @@ class QuranCbtFirebaseBridge {
     }
   }
 
+  async saveCustomPackBatch(pack: AppPack, questions: AppQuestion[]): Promise<void> {
+    return this.enqueuePackWrite(async () => {
+      await this.resetPackToDefault(pack, questions);
+      if (auth.currentUser && this.packsCallback) {
+        this.subscribeSinglePack(pack.id, this.packsCallback, {
+          id: pack.id,
+          title: pack.title,
+          subtitle: pack.subtitle,
+          badge: pack.badge,
+          themeColor: pack.themeColor,
+        });
+      }
+    });
+  }
+
+  async deleteCustomPack(packId: string): Promise<void> {
+    const user = auth.currentUser;
+    if (!user) return;
+    const safePackId = sanitizeId(packId, 64, 'pack');
+    if (safePackId === 'sq_pack1') return;
+    return this.enqueuePackWrite(async () => {
+      try {
+        const snap = await getDocs(collection(db, 'quizPacks', safePackId, 'questions'));
+        const CHUNK = 400;
+        for (let i = 0; i < snap.docs.length; i += CHUNK) {
+          const batch = writeBatch(db);
+          snap.docs.slice(i, i + CHUNK).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+        await deleteDoc(doc(db, 'quizPacks', safePackId));
+        this.updateStatus({ lastSyncedAt: Date.now(), error: null });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `quizPacks/${safePackId}`);
+      }
+    });
+  }
+
   // =========================================================================
   // REAL-TIME LIVE ROOMS (CLOUD FIRESTORE — 100% KOMPATIBEL VERCEL TANPA POPUP GOOGLE)
   // =========================================================================
@@ -1269,15 +1378,49 @@ class QuranCbtFirebaseBridge {
     return Boolean(auth.currentUser && auth.currentUser.emailVerified);
   }
 
-  stopLiveRoomListeners(): void {
-    for (const unsub of this.liveUnsubs) {
+  stopStudentLiveRoomListeners(): void {
+    for (const unsub of this.studentLiveUnsubs) {
       try {
         unsub();
       } catch {
         // Ignore
       }
     }
-    this.liveUnsubs = [];
+    this.studentLiveUnsubs = [];
+  }
+
+  stopHostSessionListener(pin: string): void {
+    const unsub = this.hostPlayerUnsubs.get(pin);
+    if (unsub) {
+      try {
+        unsub();
+      } catch {
+        // Ignore
+      }
+      this.hostPlayerUnsubs.delete(pin);
+    }
+  }
+
+  stopLiveRoomListeners(): void {
+    this.stopStudentLiveRoomListeners();
+    for (const unsub of this.hostPlayerUnsubs.values()) {
+      try {
+        unsub();
+      } catch {
+        // Ignore
+      }
+    }
+    this.hostPlayerUnsubs.clear();
+  }
+
+  async isRoomPinTaken(pin: string): Promise<boolean> {
+    if (!PIN_CLEAN_REGEX.test(String(pin || ''))) return true;
+    try {
+      const snap = await getDoc(doc(db, 'liveRooms', String(pin)));
+      return snap.exists();
+    } catch {
+      return false;
+    }
   }
 
   async hostPublishRoom(room: LiveRoomStatePayload): Promise<boolean> {
@@ -1344,7 +1487,7 @@ class QuranCbtFirebaseBridge {
   }
 
   async hostCloseRoom(pin: string, reason = 'Dosen/Pengawas telah menutup sesi ujian CBT.'): Promise<void> {
-    this.stopLiveRoomListeners();
+    this.stopHostSessionListener(pin);
     if (!PIN_CLEAN_REGEX.test(pin)) return;
 
     await this.enqueueLiveWrite(async () => {
@@ -1378,7 +1521,7 @@ class QuranCbtFirebaseBridge {
     getActiveQIndex: () => number,
     onPlayersChanged: (players: LiveRoomPlayerPayload[]) => void
   ): void {
-    this.stopLiveRoomListeners();
+    this.stopHostSessionListener(pin);
     if (!PIN_CLEAN_REGEX.test(pin)) return;
 
     const playersPath = `liveRooms/${pin}/players`;
@@ -1400,7 +1543,7 @@ class QuranCbtFirebaseBridge {
         handleFirestoreError(error, OperationType.LIST, playersPath);
       }
     );
-    this.liveUnsubs.push(unsub);
+    this.hostPlayerUnsubs.set(pin, unsub);
   }
 
   async hostFetchRoomPlayers(pin: string, activeQIndex = 0): Promise<LiveRoomPlayerPayload[]> {
@@ -2245,7 +2388,7 @@ class QuranCbtFirebaseBridge {
     onPlayersChanged: (players: LiveRoomPlayerPayload[]) => void,
     onClosed: (reason: string) => void
   ): void {
-    this.stopLiveRoomListeners();
+    this.stopStudentLiveRoomListeners();
     if (!PIN_CLEAN_REGEX.test(pin)) return;
 
     let latestQIndex = 0;
@@ -2287,7 +2430,7 @@ class QuranCbtFirebaseBridge {
       }
     );
 
-    this.liveUnsubs.push(roomUnsub, playersUnsub);
+    this.studentLiveUnsubs.push(roomUnsub, playersUnsub);
   }
 
   // =========================================================================

@@ -12,6 +12,7 @@ import {
   verifyAdminCredentials,
   verifySessionToken,
 } from './api/_auth.ts';
+import { generateCbtQuestionsWithAi } from './api/_gemini.ts';
 
 interface PlayerAvatar {
   id: string;
@@ -268,12 +269,21 @@ function sendJson(ws: WebSocket | null, data: unknown): void {
 
 function detachClientFromRoom(ws: WebSocket): void {
   const meta = clientMeta.get(ws);
-  if (!meta || !meta.pin) return;
-  const entry = rooms.get(meta.pin);
-  if (entry) {
-    entry.clients.delete(ws);
-    if (entry.hostSocket === ws) {
-      entry.hostSocket = null;
+  if (!meta) return;
+  if (meta.role === 'HOST') {
+    for (const entry of rooms.values()) {
+      entry.clients.delete(ws);
+      if (entry.hostSocket === ws) {
+        entry.hostSocket = null;
+      }
+    }
+  } else if (meta.pin) {
+    const entry = rooms.get(meta.pin);
+    if (entry) {
+      entry.clients.delete(ws);
+      if (entry.hostSocket === ws) {
+        entry.hostSocket = null;
+      }
     }
   }
   meta.pin = null;
@@ -288,7 +298,7 @@ function attachClientToRoom(
   adminToken?: string | null
 ): StoredRoom | undefined {
   const meta = clientMeta.get(ws) || { pin: null, role: null, playerId: null, adminToken: null };
-  if (meta.pin && meta.pin !== pin) {
+  if (role !== 'HOST' && meta.pin && meta.pin !== pin) {
     detachClientFromRoom(ws);
   }
   const entry = rooms.get(pin);
@@ -419,6 +429,43 @@ async function startServer() {
       revokedTokens.add(token);
     }
     res.json({ ok: true });
+  });
+
+  // Endpoint khusus Dosen: Generate soal CBT otomatis menggunakan AI (Gemini 4 Hydrogen Interactions API)
+  app.post('/api/ai/generate-questions', async (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    if (!getValidSession(token)) {
+      res.status(401).json({ ok: false, error: 'Sesi Dosen tidak valid. Silakan login kembali.' });
+      return;
+    }
+
+    const topic = String(req.body?.topic ?? '').trim();
+    const count = Number(req.body?.count) || 10;
+    const questionType = String(req.body?.questionType ?? 'mixed') as any;
+    const difficulty = String(req.body?.difficulty ?? 'sedang') as any;
+    const instructions = String(req.body?.instructions ?? '').trim();
+
+    if (!topic) {
+      res.status(400).json({ ok: false, error: 'Topik atau materi ujian wajib diisi.' });
+      return;
+    }
+
+    try {
+      const questions = await generateCbtQuestionsWithAi({
+        topic,
+        count,
+        questionType,
+        difficulty,
+        instructions,
+      });
+      res.json({ ok: true, questions, count: questions.length });
+    } catch (err: any) {
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+      res.status(status).json({
+        ok: false,
+        error: err?.message || 'Gagal menghasilkan soal dengan AI.',
+      });
+    }
   });
 
   // Endpoint cari ruang CBT yang sedang aktif (memudahkan mahasiswa masuk langsung dengan NIM)
@@ -1261,7 +1308,9 @@ async function startServer() {
         if (!isAuthorizedHost) return;
 
         closeRoomAndKickPlayers(pin);
-        detachClientFromRoom(ws);
+        if (meta && meta.pin === pin && meta.role !== 'HOST') {
+          detachClientFromRoom(ws);
+        }
       }
     });
 
