@@ -8,6 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   createSessionToken,
+  deriveHostWorkspaceCredentials,
   extractBearerToken,
   verifyAdminCredentials,
   verifySessionToken,
@@ -414,8 +415,9 @@ async function startServer() {
     loginAttempts.delete(clientIp);
     const cleanUser = username.trim();
     const token = createSessionToken(cleanUser);
+    const { workspaceId, workspaceKey } = deriveHostWorkspaceCredentials(cleanUser);
 
-    res.json({ ok: true, token, username: cleanUser });
+    res.json({ ok: true, token, username: cleanUser, workspaceId, workspaceKey });
   });
 
   app.get('/api/admin/session', (req, res) => {
@@ -425,7 +427,8 @@ async function startServer() {
       res.status(401).json({ ok: false });
       return;
     }
-    res.json({ ok: true, username: session.username });
+    const { workspaceId, workspaceKey } = deriveHostWorkspaceCredentials(session.username);
+    res.json({ ok: true, username: session.username, workspaceId, workspaceKey });
   });
 
   app.post('/api/admin/logout', (req, res) => {

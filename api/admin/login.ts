@@ -1,5 +1,6 @@
 import {
   createSessionToken,
+  deriveHostWorkspaceCredentials,
   readJsonBody,
   sendApiJson,
   verifyAdminCredentials,
@@ -27,5 +28,6 @@ export default async function handler(req: any, res: any) {
 
   const cleanUser = username.trim();
   const token = createSessionToken(cleanUser);
-  sendApiJson(res, 200, { ok: true, token, username: cleanUser });
+  const { workspaceId, workspaceKey } = deriveHostWorkspaceCredentials(cleanUser);
+  sendApiJson(res, 200, { ok: true, token, username: cleanUser, workspaceId, workspaceKey });
 }

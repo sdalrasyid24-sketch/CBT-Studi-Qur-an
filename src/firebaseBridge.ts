@@ -535,6 +535,51 @@ function buildLiveRoomMutableFields(room: LiveRoomStatePayload) {
   };
 }
 
+function roundScore2(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.max(0, Math.min(1000000, Math.round(num * 100) / 100));
+}
+
+export interface HostExamResultEntryRecord {
+  id: string;
+  pin: string;
+  nim: string;
+  name: string;
+  className: string;
+  score: number;
+  correctCount: number;
+  answeredCount: number;
+  totalQuestions: number;
+  maxScore: number;
+  submitted: boolean;
+  submittedAt: number;
+  answerTimeLeft: number;
+  locked: boolean;
+  violationCount: number;
+  isBot: boolean;
+}
+
+export interface HostExamResultRecord {
+  id: string;
+  sessionId: string;
+  sessionLabel: string;
+  pin: string;
+  packId: string;
+  packTitle: string;
+  totalQuestions: number;
+  durationSec: number;
+  objPoints: number;
+  isianPoints: number;
+  maxScore: number;
+  participantCount: number;
+  submittedCount: number;
+  averageScore: number;
+  highestScore: number;
+  examStartedAt: number;
+  finishedAt: number;
+}
+
 function buildLivePlayerCreatePayload(pin: string, player: LiveRoomPlayerPayload) {
   const safeId = sanitizeId(player.id, 64, 'p');
   const isBot = Boolean(player.isBot);
@@ -548,7 +593,7 @@ function buildLivePlayerCreatePayload(pin: string, player: LiveRoomPlayerPayload
     avatarEmoji: clampString(player.avatar?.emoji || '🎓', 16, '🎓'),
     avatarLabel: clampString(player.avatar?.label || 'Mahasiswa', 40, 'Mahasiswa'),
     avatarBg: clampString(player.avatar?.bg || 'from-emerald-400 to-teal-600', 80, 'from-emerald-400 to-teal-600'),
-    score: isBot ? Math.max(0, Math.min(1000000, Math.floor(Number(player.score) || 0))) : 0,
+    score: isBot ? roundScore2(player.score) : 0,
     lastDelta: 0,
     lastBasePoints: 0,
     lastStreakBonus: 0,
@@ -685,6 +730,13 @@ class QuranCbtFirebaseBridge {
   private liveRoomHostSecrets = new Map<string, { hostUid: string; hostKey: string }>();
   private liveWriteQueue: Promise<unknown> = Promise.resolve();
   private packWriteQueue: Promise<unknown> = Promise.resolve();
+  private workspaceWriteQueue: Promise<unknown> = Promise.resolve();
+  private hostWorkspaceId = '';
+  private hostWorkspaceKey = '';
+  private hostWorkspaceOwnerLabel = 'admin';
+  private hostWorkspaceInitialized = false;
+  private hostWorkspaceRevision = 0;
+  private hostWorkspaceUnsubs: Unsubscribe[] = [];
   private statusListeners: Array<(status: FirebaseSyncStatus) => void> = [];
   private packsCallback:
     | ((packId: string, questions: AppQuestion[], packMeta?: Partial<AppPack>) => void)
@@ -700,6 +752,7 @@ class QuranCbtFirebaseBridge {
   };
 
   private static readonly HOST_SECRETS_STORAGE_KEY = 'qurancbt_host_secrets_v1';
+  private static readonly WORKSPACE_ID_REGEX = /^ws_[a-f0-9]{24}$/;
 
   private loadPersistedHostSecrets(): void {
     const readFrom = (store: Storage | undefined) => {
@@ -1396,11 +1449,29 @@ class QuranCbtFirebaseBridge {
     return next;
   }
 
+  private async deriveSharedRoomHostKey(pin: string): Promise<string> {
+    if (this.hostWorkspaceKey && this.hostWorkspaceKey.length >= 32) {
+      const digest = await sha256HexUpper(`room_host_key:v1:${this.hostWorkspaceKey}:${pin}`);
+      return digest.slice(0, 48);
+    }
+    return generateRandomToken(48);
+  }
+
   private async attachHostAuthUpdate(
     batch: ReturnType<typeof writeBatch>,
     pin: string
   ): Promise<boolean> {
-    const secret = this.liveRoomHostSecrets.get(pin);
+    let secret = this.liveRoomHostSecrets.get(pin);
+    if (!secret && this.hostWorkspaceKey && this.hostWorkspaceKey.length >= 32) {
+      const derivedKey = await this.deriveSharedRoomHostKey(pin);
+      const user = auth.currentUser;
+      const hostUid =
+        user && user.uid
+          ? sanitizeId(user.uid, 128, 'admin')
+          : sanitizeId(`ws_${this.hostWorkspaceId}`, 128, 'host');
+      secret = { hostUid, hostKey: derivedKey };
+      this.liveRoomHostSecrets.set(pin, secret);
+    }
     if (secret) {
       const nonce = generateRandomToken(20);
       const proof = await sha256HexUpper(`${nonce}:${secret.hostKey}`);
@@ -1488,8 +1559,10 @@ class QuranCbtFirebaseBridge {
           const hostUid =
             user && user.uid
               ? sanitizeId(user.uid, 128, 'admin')
-              : `host_${generateRandomToken(16)}`;
-          const hostKey = generateRandomToken(48);
+              : this.hostWorkspaceId
+                ? sanitizeId(`ws_${this.hostWorkspaceId}`, 128, 'host')
+                : `host_${generateRandomToken(16)}`;
+          const hostKey = await this.deriveSharedRoomHostKey(pin);
           const nonce = generateRandomToken(20);
           const proof = await sha256HexUpper(`${nonce}:${hostKey}`);
 
@@ -1702,7 +1775,7 @@ class QuranCbtFirebaseBridge {
         : [];
 
       batch.update(pRef, {
-        score: Math.max(0, Math.min(1000000, Math.floor(Number(player.score) || 0))),
+        score: roundScore2(player.score),
         lastDelta: Math.max(0, Math.min(5000, Math.floor(Number(player.lastDelta) || 0))),
         lastBasePoints: Math.max(0, Math.min(2000, Math.floor(Number(player.lastBasePoints) || 0))),
         lastStreakBonus: Math.max(0, Math.min(1000, Math.floor(Number(player.lastStreakBonus) || 0))),
@@ -1759,7 +1832,7 @@ class QuranCbtFirebaseBridge {
           : [];
 
         batch.update(pRef, {
-          score: Math.max(0, Math.min(1000000, Math.floor(Number(player.score) || 0))),
+          score: roundScore2(player.score),
           lastDelta: Math.max(0, Math.min(5000, Math.floor(Number(player.lastDelta) || 0))),
           lastBasePoints: Math.max(0, Math.min(2000, Math.floor(Number(player.lastBasePoints) || 0))),
           lastStreakBonus: Math.max(0, Math.min(1000, Math.floor(Number(player.lastStreakBonus) || 0))),
@@ -2014,7 +2087,7 @@ class QuranCbtFirebaseBridge {
         submitted: true,
         submittedAt: Math.max(0, Math.floor(Number(summary.submittedAt) || Date.now())),
         correctCount: Math.max(0, Math.min(200, Math.floor(Number(summary.correctCount) || 0))),
-        score: Math.max(0, Math.min(1000000, Math.floor(Number(summary.score) || 0))),
+        score: roundScore2(summary.score),
         answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(summary.answerTimeLeft) || 0))),
         updatedAt: serverTimestamp(),
       });
@@ -2999,6 +3072,1477 @@ class QuranCbtFirebaseBridge {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Data Mahasiswa');
     XLSX.writeFile(workbook, 'Template_Data_Mahasiswa_QuranCBT.xlsx');
+  }
+
+  // =========================================================================
+  // Cross-Device Shared Host Workspace Sync (/hostWorkspaces/{workspaceId})
+  // Ensures identical PINs, sessions, packs, questions, and students across
+  // all devices logged into the same lecturer account (even without Google Auth)
+  // =========================================================================
+
+  setHostWorkspaceCredentials(
+    workspaceId: string,
+    workspaceKey: string,
+    ownerLabel = 'admin'
+  ): boolean {
+    const cleanId = String(workspaceId || '').trim();
+    const cleanKey = String(workspaceKey || '').trim();
+    if (
+      !QuranCbtFirebaseBridge.WORKSPACE_ID_REGEX.test(cleanId) ||
+      cleanKey.length < 32 ||
+      cleanKey.length > 64
+    ) {
+      return false;
+    }
+    if (this.hostWorkspaceId !== cleanId) {
+      this.hostWorkspaceInitialized = false;
+      this.hostWorkspaceRevision = 0;
+    }
+    this.hostWorkspaceId = cleanId;
+    this.hostWorkspaceKey = cleanKey;
+    this.hostWorkspaceOwnerLabel = clampString(ownerLabel, 80, 'admin');
+    return true;
+  }
+
+  hasHostWorkspace(): boolean {
+    return (
+      QuranCbtFirebaseBridge.WORKSPACE_ID_REGEX.test(this.hostWorkspaceId) &&
+      this.hostWorkspaceKey.length >= 32
+    );
+  }
+
+  stopHostWorkspaceListeners(): void {
+    for (const unsub of this.hostWorkspaceUnsubs) {
+      try {
+        unsub();
+      } catch {
+        // Ignore
+      }
+    }
+    this.hostWorkspaceUnsubs = [];
+  }
+
+  clearHostWorkspaceCredentials(): void {
+    this.stopHostWorkspaceListeners();
+    this.hostWorkspaceId = '';
+    this.hostWorkspaceKey = '';
+    this.hostWorkspaceOwnerLabel = 'admin';
+    this.hostWorkspaceInitialized = false;
+    this.hostWorkspaceRevision = 0;
+  }
+
+  private enqueueWorkspaceWrite<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.workspaceWriteQueue.then(task, task);
+    this.workspaceWriteQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
+
+  private async ensureHostWorkspaceInitialized(): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    if (this.hostWorkspaceInitialized) return true;
+
+    const wsId = this.hostWorkspaceId;
+    const wsRef = doc(db, 'hostWorkspaces', wsId);
+    const authRef = doc(db, 'hostWorkspaces', wsId, 'auth', 'secret');
+    try {
+      const snap = await getDoc(wsRef);
+      if (snap.exists()) {
+        const data = snap.data() as Record<string, unknown>;
+        this.hostWorkspaceRevision = typeof data.revision === 'number' ? data.revision : 0;
+        this.hostWorkspaceInitialized = true;
+        return true;
+      }
+
+      const nonce = generateRandomToken(20);
+      const proof = await sha256HexUpper(`${nonce}:${this.hostWorkspaceKey}`);
+      const batch = writeBatch(db);
+      batch.set(wsRef, {
+        id: wsId,
+        ownerLabel: clampString(this.hostWorkspaceOwnerLabel, 80, 'admin'),
+        activeSessionId: '',
+        revision: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(authRef, {
+        workspaceId: wsId,
+        workspaceKey: this.hostWorkspaceKey,
+        nonce,
+        proof,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      this.hostWorkspaceRevision = 1;
+      this.hostWorkspaceInitialized = true;
+      return true;
+    } catch (error) {
+      console.warn('Gagal menginisialisasi HostWorkspace di Cloud Firestore:', error);
+      return false;
+    }
+  }
+
+  private async attachWorkspaceAuthUpdate(
+    batch: ReturnType<typeof writeBatch>
+  ): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const ready = await this.ensureHostWorkspaceInitialized();
+    if (!ready) return false;
+    const wsId = this.hostWorkspaceId;
+    const nonce = generateRandomToken(20);
+    const proof = await sha256HexUpper(`${nonce}:${this.hostWorkspaceKey}`);
+    batch.update(doc(db, 'hostWorkspaces', wsId, 'auth', 'secret'), {
+      nonce,
+      proof,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  }
+
+  private buildWorkspaceSessionPayload(
+    wsId: string,
+    sess: {
+      id: string;
+      label: string;
+      createdAt?: number;
+      room: {
+        pin: string;
+        packId?: string;
+        timePerQuestion?: number;
+        objPoints?: number;
+        isianPoints?: number;
+        phase?: string;
+        currentQIndex?: number;
+        questionStartTime?: number;
+        timeLeft?: number;
+      };
+    },
+    isCreate: boolean
+  ) {
+    const r = sess.room || ({} as any);
+    const safePhase: 'LOBBY' | 'QUESTION' | 'LEADERBOARD' | 'FINAL' | 'CLOSED' =
+      r.phase === 'QUESTION' ||
+      r.phase === 'LEADERBOARD' ||
+      r.phase === 'FINAL' ||
+      r.phase === 'CLOSED'
+        ? r.phase
+        : 'LOBBY';
+    const rawObj = Number(r.objPoints);
+    const safeObj =
+      Number.isFinite(rawObj) && rawObj >= 0 ? Math.round(Math.min(1000, rawObj) * 100) / 100 : 1;
+    const rawIsian = Number(r.isianPoints);
+    const safeIsian =
+      Number.isFinite(rawIsian) && rawIsian >= 0
+        ? Math.round(Math.min(1000, rawIsian) * 100) / 100
+        : 2.5;
+    const safeId = sanitizeId(sess.id, 64, 'sess');
+    const safeDuration = Math.max(60, Math.min(10800, Math.floor(Number(r.timePerQuestion) || 3600)));
+    const safeTimeLeft = Math.max(0, Math.min(10800, Math.floor(Number(r.timeLeft ?? safeDuration))));
+    const common = {
+      label: clampString(sess.label, 80, 'Sesi 1'),
+      pin: String(r.pin || '').trim(),
+      packId: sanitizeId(r.packId || 'sq_pack1', 64, 'pack'),
+      timePerQuestion: safeDuration,
+      objPoints: safeObj,
+      isianPoints: safeIsian,
+      phase: safePhase,
+      currentQIndex: Math.max(-1, Math.min(200, Math.floor(Number(r.currentQIndex) || 0))),
+      questionStartTime: Math.max(0, Math.floor(Number(r.questionStartTime) || 0)),
+      timeLeft: safeTimeLeft,
+      createdAtMs: Math.max(0, Math.floor(Number(sess.createdAt) || Date.now())),
+      updatedAt: serverTimestamp(),
+    };
+    if (isCreate) {
+      return {
+        id: safeId,
+        workspaceId: wsId,
+        ...common,
+        createdAt: serverTimestamp(),
+      };
+    }
+    return common;
+  }
+
+  private firestoreDocToWorkspaceSession(docId: string, data: Record<string, unknown>) {
+    const pin = String(data.pin || '');
+    const timePerQuestion = Math.max(60, Math.min(10800, Math.floor(Number(data.timePerQuestion) || 3600)));
+    return {
+      id: String(data.id || docId),
+      label: typeof data.label === 'string' && data.label.trim() ? data.label : 'Sesi 1',
+      createdAt: typeof data.createdAtMs === 'number' ? data.createdAtMs : Date.now(),
+      room: {
+        pin,
+        packId: typeof data.packId === 'string' && data.packId ? data.packId : 'sq_pack1',
+        timePerQuestion,
+        objPoints: typeof data.objPoints === 'number' && Number.isFinite(data.objPoints) ? data.objPoints : 1,
+        isianPoints:
+          typeof data.isianPoints === 'number' && Number.isFinite(data.isianPoints)
+            ? data.isianPoints
+            : 2.5,
+        phase: typeof data.phase === 'string' ? data.phase : 'LOBBY',
+        currentQIndex: typeof data.currentQIndex === 'number' ? data.currentQIndex : 0,
+        players: [] as LiveRoomPlayerPayload[],
+        questionStartTime: typeof data.questionStartTime === 'number' ? data.questionStartTime : 0,
+        timeLeft: typeof data.timeLeft === 'number' ? data.timeLeft : timePerQuestion,
+      },
+    };
+  }
+
+  async loadHostWorkspaceSnapshot(): Promise<{
+    exists: boolean;
+    activeSessionId: string;
+    sessions: Array<{
+      id: string;
+      label: string;
+      createdAt: number;
+      room: {
+        pin: string;
+        packId: string;
+        timePerQuestion: number;
+        objPoints: number;
+        isianPoints: number;
+        phase: string;
+        currentQIndex: number;
+        players: LiveRoomPlayerPayload[];
+        questionStartTime: number;
+        timeLeft: number;
+      };
+    }>;
+    packs: AppPack[];
+    students: StudentRosterRecord[];
+    examResults: HostExamResultRecord[];
+  } | null> {
+    if (!this.hasHostWorkspace()) return null;
+    const wsId = this.hostWorkspaceId;
+    try {
+      const wsSnap = await getDoc(doc(db, 'hostWorkspaces', wsId));
+      if (!wsSnap.exists()) {
+        return { exists: false, activeSessionId: '', sessions: [], packs: [], students: [], examResults: [] };
+      }
+      const wsData = wsSnap.data() as Record<string, unknown>;
+      this.hostWorkspaceInitialized = true;
+      this.hostWorkspaceRevision = typeof wsData.revision === 'number' ? wsData.revision : 1;
+      const activeSessionId = typeof wsData.activeSessionId === 'string' ? wsData.activeSessionId : '';
+
+      const [sessSnap, packsSnap, studentsSnap, resultsSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'sessions'),
+            where('workspaceId', '==', wsId),
+            limit(30)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'packs'),
+            where('workspaceId', '==', wsId),
+            limit(30)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'students'),
+            where('workspaceId', '==', wsId),
+            limit(500)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'examResults'),
+            where('workspaceId', '==', wsId),
+            limit(80)
+          )
+        ),
+      ]);
+
+      const sessions = sessSnap.docs
+        .map((d) => this.firestoreDocToWorkspaceSession(d.id, d.data() as Record<string, unknown>))
+        .filter((s) => PIN_CLEAN_REGEX.test(s.room.pin) && s.room.phase !== 'CLOSED')
+        .sort((a, b) => a.createdAt - b.createdAt);
+
+      // Sinkronkan status liveRoom terbaru (phase / timeLeft / bobot) untuk setiap PIN sesi
+      await Promise.all(
+        sessions.map(async (s) => {
+          try {
+            const liveSnap = await getDoc(doc(db, 'liveRooms', s.room.pin));
+            if (liveSnap.exists()) {
+              const live = firestoreDocToLiveRoom(liveSnap.data() as Record<string, unknown>);
+              if (live.phase && live.phase !== 'CLOSED') {
+                s.room.phase = live.phase;
+                s.room.timePerQuestion = live.timePerQuestion || s.room.timePerQuestion;
+                s.room.questionStartTime = live.questionStartTime || s.room.questionStartTime;
+                s.room.timeLeft = typeof live.timeLeft === 'number' ? live.timeLeft : s.room.timeLeft;
+                if (typeof live.objPoints === 'number') s.room.objPoints = live.objPoints;
+                if (typeof live.isianPoints === 'number') s.room.isianPoints = live.isianPoints;
+                if (live.packId) s.room.packId = live.packId;
+              }
+            }
+          } catch {
+            // Abaikan error per-room
+          }
+        })
+      );
+
+      const packs: AppPack[] = [];
+      for (const packDoc of packsSnap.docs) {
+        const pd = packDoc.data() as Record<string, unknown>;
+        const packId = String(pd.id || packDoc.id);
+        try {
+          const qSnap = await getDocs(
+            query(
+              collection(db, 'hostWorkspaces', wsId, 'packs', packId, 'questions'),
+              where('workspaceId', '==', wsId),
+              where('packId', '==', packId),
+              limit(200)
+            )
+          );
+          const questions = qSnap.docs
+            .map((qd) => firestoreDocToAppQuestion(qd.id, qd.data() as Record<string, unknown>))
+            .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+          packs.push({
+            id: packId,
+            title: typeof pd.title === 'string' ? pd.title : 'Paket CBT',
+            subtitle: typeof pd.subtitle === 'string' ? pd.subtitle : 'Bank Soal Studi Qur\'an',
+            badge: typeof pd.badge === 'string' ? pd.badge : 'CBT',
+            themeColor: typeof pd.themeColor === 'string' ? pd.themeColor : 'teal',
+            questions,
+          });
+        } catch (err) {
+          console.warn(`Gagal memuat soal workspace pack ${packId}:`, err);
+        }
+      }
+
+      const students: StudentRosterRecord[] = studentsSnap.docs
+        .map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          return {
+            nim: normalizeNim(raw.nim || d.id),
+            name: clampString(raw.name, 80, ''),
+            className: clampString(raw.className, 60, ''),
+            locked: Boolean(raw.locked),
+            lockedAt: typeof raw.lockedAt === 'number' ? raw.lockedAt : 0,
+            lockReason: typeof raw.lockReason === 'string' ? raw.lockReason : '',
+            violationCount: typeof raw.violationCount === 'number' ? raw.violationCount : 0,
+            lockedPin: typeof raw.lockedPin === 'string' ? raw.lockedPin : '',
+          };
+        })
+        .filter((s) => NIM_VALID_REGEX.test(s.nim) && Boolean(s.name))
+        .sort((a, b) => a.nim.localeCompare(b.nim, 'id'));
+
+      const examResults: HostExamResultRecord[] = resultsSnap.docs
+        .map((d) => this.firestoreDocToHostExamResult(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
+
+      return {
+        exists: true,
+        activeSessionId,
+        sessions,
+        packs,
+        students,
+        examResults,
+      };
+    } catch (error) {
+      console.warn('Gagal memuat HostWorkspace snapshot dari Cloud Firestore:', error);
+      return null;
+    }
+  }
+
+  async saveHostWorkspaceSessions(
+    sessions: Array<{
+      id: string;
+      label: string;
+      createdAt?: number;
+      room: {
+        pin: string;
+        packId?: string;
+        timePerQuestion?: number;
+        objPoints?: number;
+        isianPoints?: number;
+        phase?: string;
+        currentQIndex?: number;
+        questionStartTime?: number;
+        timeLeft?: number;
+      };
+    }>,
+    activeSessionId = ''
+  ): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const validSessions = (Array.isArray(sessions) ? sessions : []).filter(
+      (s) => s && s.room && PIN_CLEAN_REGEX.test(String(s.room.pin || ''))
+    );
+    if (validSessions.length === 0) return false;
+
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+
+      try {
+        const existingSnap = await getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'sessions'),
+            where('workspaceId', '==', wsId),
+            limit(50)
+          )
+        );
+        const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+        const nextIds = new Set(validSessions.map((s) => sanitizeId(s.id, 64, 'sess')));
+
+        const batch = writeBatch(db);
+        const authed = await this.attachWorkspaceAuthUpdate(batch);
+        if (!authed) return false;
+
+        for (const sess of validSessions) {
+          const safeId = sanitizeId(sess.id, 64, 'sess');
+          const sessRef = doc(db, 'hostWorkspaces', wsId, 'sessions', safeId);
+          if (existingIds.has(safeId)) {
+            batch.update(sessRef, this.buildWorkspaceSessionPayload(wsId, sess, false));
+          } else {
+            batch.set(sessRef, this.buildWorkspaceSessionPayload(wsId, sess, true));
+          }
+        }
+
+        // Hapus sesi lama yang sudah ditutup di device ini
+        existingIds.forEach((oldId) => {
+          if (!nextIds.has(oldId)) {
+            batch.delete(doc(db, 'hostWorkspaces', wsId, 'sessions', oldId));
+          }
+        });
+
+        this.hostWorkspaceRevision += 1;
+        const safeActive = sanitizeId(activeSessionId || validSessions[0].id, 64, 'sess');
+        batch.update(doc(db, 'hostWorkspaces', wsId), {
+          ownerLabel: clampString(this.hostWorkspaceOwnerLabel, 80, 'admin'),
+          activeSessionId: safeActive,
+          revision: this.hostWorkspaceRevision,
+          updatedAt: serverTimestamp(),
+        });
+
+        await batch.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal menyinkronkan sesi HostWorkspace ke Cloud Firestore:', error);
+        return false;
+      }
+    });
+  }
+
+  async deleteHostWorkspaceSession(sessionId: string, nextActiveSessionId = ''): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const safeId = sanitizeId(sessionId, 64, 'sess');
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const batch = writeBatch(db);
+        const authed = await this.attachWorkspaceAuthUpdate(batch);
+        if (!authed) return false;
+        batch.delete(doc(db, 'hostWorkspaces', wsId, 'sessions', safeId));
+        this.hostWorkspaceRevision += 1;
+        batch.update(doc(db, 'hostWorkspaces', wsId), {
+          ownerLabel: clampString(this.hostWorkspaceOwnerLabel, 80, 'admin'),
+          activeSessionId: nextActiveSessionId ? sanitizeId(nextActiveSessionId, 64, 'sess') : '',
+          revision: this.hostWorkspaceRevision,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal menghapus sesi di HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  async saveWorkspacePackBatch(pack: AppPack, questions: AppQuestion[]): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const safePackId = sanitizeId(pack.id, 64, 'pack');
+    const bounded = (Array.isArray(questions) ? questions : []).slice(0, 200);
+
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+
+      try {
+        const packRef = doc(db, 'hostWorkspaces', wsId, 'packs', safePackId);
+        const [packSnap, existingQSnap] = await Promise.all([
+          getDoc(packRef),
+          getDocs(
+            query(
+              collection(db, 'hostWorkspaces', wsId, 'packs', safePackId, 'questions'),
+              where('workspaceId', '==', wsId),
+              where('packId', '==', safePackId),
+              limit(250)
+            )
+          ),
+        ]);
+
+        const existingQIds = new Set(existingQSnap.docs.map((d) => d.id));
+        const nextQIds = new Set<string>();
+        const entries = bounded.map((q, idx) => {
+          const qId = sanitizeId(q.id || `${safePackId}_q${idx + 1}`, 64, 'q');
+          nextQIds.add(qId);
+          return { qId, q, idx };
+        });
+
+        const deleteIds: string[] = [];
+        existingQIds.forEach((oldId) => {
+          if (!nextQIds.has(oldId)) deleteIds.push(oldId);
+        });
+
+        // Batch pertama: upsert pack metadata + sebagian soal pertama (<= 180 op per batch)
+        const CHUNK_SIZE = 180;
+        const firstChunk = entries.slice(0, CHUNK_SIZE);
+        const batch0 = writeBatch(db);
+        const auth0 = await this.attachWorkspaceAuthUpdate(batch0);
+        if (!auth0) return false;
+
+        if (packSnap.exists()) {
+          batch0.update(packRef, {
+            title: clampString(pack.title, 160, 'Paket CBT Studi Qur\'an'),
+            subtitle: clampString(pack.subtitle, 240, 'RPS Matakuliah Studi Qur\'an'),
+            badge: clampString(pack.badge, 60, 'CBT'),
+            themeColor: clampString(pack.themeColor, 40, 'teal'),
+            questionCount: bounded.length,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch0.set(packRef, {
+            id: safePackId,
+            workspaceId: wsId,
+            title: clampString(pack.title, 160, 'Paket CBT Studi Qur\'an'),
+            subtitle: clampString(pack.subtitle, 240, 'RPS Matakuliah Studi Qur\'an'),
+            badge: clampString(pack.badge, 60, 'CBT'),
+            themeColor: clampString(pack.themeColor, 40, 'teal'),
+            questionCount: bounded.length,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        for (const item of firstChunk) {
+          const qRef = doc(db, 'hostWorkspaces', wsId, 'packs', safePackId, 'questions', item.qId);
+          const fields = buildNormalizedFields(item.q, item.idx, pack.badge || 'CBT');
+          if (existingQIds.has(item.qId)) {
+            batch0.update(qRef, { ...fields, updatedAt: serverTimestamp() });
+          } else {
+            batch0.set(qRef, {
+              id: item.qId,
+              workspaceId: wsId,
+              packId: safePackId,
+              ...fields,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch0.commit();
+
+        // Sisa soal (jika > 180)
+        for (let i = CHUNK_SIZE; i < entries.length; i += CHUNK_SIZE) {
+          const chunk = entries.slice(i, i + CHUNK_SIZE);
+          const b = writeBatch(db);
+          if (!(await this.attachWorkspaceAuthUpdate(b))) return false;
+          for (const item of chunk) {
+            const qRef = doc(db, 'hostWorkspaces', wsId, 'packs', safePackId, 'questions', item.qId);
+            const fields = buildNormalizedFields(item.q, item.idx, pack.badge || 'CBT');
+            if (existingQIds.has(item.qId)) {
+              b.update(qRef, { ...fields, updatedAt: serverTimestamp() });
+            } else {
+              b.set(qRef, {
+                id: item.qId,
+                workspaceId: wsId,
+                packId: safePackId,
+                ...fields,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+          await b.commit();
+        }
+
+        // Hapus soal yang dibuang
+        for (let i = 0; i < deleteIds.length; i += CHUNK_SIZE) {
+          const chunk = deleteIds.slice(i, i + CHUNK_SIZE);
+          const b = writeBatch(db);
+          if (!(await this.attachWorkspaceAuthUpdate(b))) return false;
+          for (const delId of chunk) {
+            b.delete(doc(db, 'hostWorkspaces', wsId, 'packs', safePackId, 'questions', delId));
+          }
+          await b.commit();
+        }
+        return true;
+      } catch (error) {
+        console.warn(`Gagal menyimpan paket ${safePackId} ke HostWorkspace:`, error);
+        return false;
+      }
+    });
+  }
+
+  async saveWorkspaceQuestion(
+    pack: AppPack,
+    q: AppQuestion,
+    orderIndex: number,
+    totalCount: number
+  ): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const safePackId = sanitizeId(pack.id, 64, 'pack');
+    const safeQId = sanitizeId(q.id || `${safePackId}_q${Date.now().toString(36)}`, 64, 'q');
+
+    const wsIdCheck = this.hostWorkspaceId;
+    try {
+      const packExistsSnap = await getDoc(doc(db, 'hostWorkspaces', wsIdCheck, 'packs', safePackId));
+      if (!packExistsSnap.exists() && Array.isArray(pack.questions) && pack.questions.length > 1) {
+        return this.saveWorkspacePackBatch(pack, pack.questions);
+      }
+    } catch {
+      // Lanjutkan ke alur standar
+    }
+
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+
+      try {
+        const packRef = doc(db, 'hostWorkspaces', wsId, 'packs', safePackId);
+        const qRef = doc(db, 'hostWorkspaces', wsId, 'packs', safePackId, 'questions', safeQId);
+        const [packSnap, qSnap] = await Promise.all([getDoc(packRef), getDoc(qRef)]);
+
+        const batch = writeBatch(db);
+        if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
+
+        if (!packSnap.exists()) {
+          batch.set(packRef, {
+            id: safePackId,
+            workspaceId: wsId,
+            title: clampString(pack.title, 160, 'Paket CBT Studi Qur\'an'),
+            subtitle: clampString(pack.subtitle, 240, 'RPS Matakuliah Studi Qur\'an'),
+            badge: clampString(pack.badge, 60, 'CBT'),
+            themeColor: clampString(pack.themeColor, 40, 'teal'),
+            questionCount: Math.max(0, Math.min(200, Math.floor(totalCount))),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.update(packRef, {
+            title: clampString(pack.title, 160, 'Paket CBT Studi Qur\'an'),
+            subtitle: clampString(pack.subtitle, 240, 'RPS Matakuliah Studi Qur\'an'),
+            badge: clampString(pack.badge, 60, 'CBT'),
+            themeColor: clampString(pack.themeColor, 40, 'teal'),
+            questionCount: Math.max(0, Math.min(200, Math.floor(totalCount))),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const fields = buildNormalizedFields(q, orderIndex, pack.badge || 'CBT');
+        if (qSnap.exists()) {
+          batch.update(qRef, { ...fields, updatedAt: serverTimestamp() });
+        } else {
+          batch.set(qRef, {
+            id: safeQId,
+            workspaceId: wsId,
+            packId: safePackId,
+            ...fields,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal menyimpan soal tunggal ke HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  async deleteWorkspaceQuestion(
+    pack: AppPack,
+    questionId: string,
+    remainingCount: number
+  ): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const safePackId = sanitizeId(pack.id, 64, 'pack');
+    const safeQId = sanitizeId(questionId, 64, 'q');
+
+    const wsIdCheck = this.hostWorkspaceId;
+    try {
+      const packExistsSnap = await getDoc(doc(db, 'hostWorkspaces', wsIdCheck, 'packs', safePackId));
+      if (!packExistsSnap.exists()) {
+        return this.saveWorkspacePackBatch(pack, Array.isArray(pack.questions) ? pack.questions : []);
+      }
+    } catch {
+      // Lanjutkan ke alur standar
+    }
+
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const packRef = doc(db, 'hostWorkspaces', wsId, 'packs', safePackId);
+        const packSnap = await getDoc(packRef);
+        if (!packSnap.exists()) return true;
+        const batch = writeBatch(db);
+        if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
+        batch.delete(doc(db, 'hostWorkspaces', wsId, 'packs', safePackId, 'questions', safeQId));
+        batch.update(packRef, {
+          title: clampString(pack.title, 160, 'Paket CBT Studi Qur\'an'),
+          subtitle: clampString(pack.subtitle, 240, 'RPS Matakuliah Studi Qur\'an'),
+          badge: clampString(pack.badge, 60, 'CBT'),
+          themeColor: clampString(pack.themeColor, 40, 'teal'),
+          questionCount: Math.max(0, Math.min(200, Math.floor(remainingCount))),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal menghapus soal di HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  async deleteWorkspacePack(packId: string): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const safePackId = sanitizeId(packId, 64, 'pack');
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const qSnap = await getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'packs', safePackId, 'questions'),
+            where('workspaceId', '==', wsId),
+            where('packId', '==', safePackId),
+            limit(250)
+          )
+        );
+        const qDocs = qSnap.docs;
+        const CHUNK = 180;
+        for (let i = 0; i < qDocs.length; i += CHUNK) {
+          const b = writeBatch(db);
+          if (!(await this.attachWorkspaceAuthUpdate(b))) return false;
+          for (const d of qDocs.slice(i, i + CHUNK)) {
+            b.delete(d.ref);
+          }
+          await b.commit();
+        }
+        const bFinal = writeBatch(db);
+        if (!(await this.attachWorkspaceAuthUpdate(bFinal))) return false;
+        bFinal.delete(doc(db, 'hostWorkspaces', wsId, 'packs', safePackId));
+        await bFinal.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal menghapus paket di HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  private firestoreDocToHostExamResult(
+    docId: string,
+    raw: Record<string, unknown>
+  ): HostExamResultRecord {
+    return {
+      id: String(raw.id || docId),
+      sessionId: String(raw.sessionId || 'sess_1'),
+      sessionLabel: clampString(raw.sessionLabel, 80, 'Sesi Ujian'),
+      pin: String(raw.pin || '000000'),
+      packId: String(raw.packId || 'sq_pack1'),
+      packTitle: clampString(raw.packTitle, 160, 'CBT Studi Qur\'an'),
+      totalQuestions: Math.max(0, Math.floor(Number(raw.totalQuestions) || 0)),
+      durationSec: Math.max(60, Math.floor(Number(raw.durationSec) || 3600)),
+      objPoints: typeof raw.objPoints === 'number' ? raw.objPoints : 1,
+      isianPoints: typeof raw.isianPoints === 'number' ? raw.isianPoints : 2.5,
+      maxScore: roundScore2(raw.maxScore ?? 100),
+      participantCount: Math.max(0, Math.floor(Number(raw.participantCount) || 0)),
+      submittedCount: Math.max(0, Math.floor(Number(raw.submittedCount) || 0)),
+      averageScore: roundScore2(raw.averageScore ?? 0),
+      highestScore: roundScore2(raw.highestScore ?? 0),
+      examStartedAt: Math.max(0, Math.floor(Number(raw.examStartedAt) || 0)),
+      finishedAt: Math.max(0, Math.floor(Number(raw.finishedAt) || 0)),
+    };
+  }
+
+  private firestoreDocToHostExamResultEntry(
+    docId: string,
+    raw: Record<string, unknown>
+  ): HostExamResultEntryRecord {
+    return {
+      id: String(raw.id || docId),
+      pin: String(raw.pin || '000000'),
+      nim: normalizeNim(raw.nim || ''),
+      name: clampString(raw.name, 80, 'Mahasiswa'),
+      className: clampString(raw.className, 60, ''),
+      score: roundScore2(raw.score ?? 0),
+      correctCount: Math.max(0, Math.floor(Number(raw.correctCount) || 0)),
+      answeredCount: Math.max(0, Math.floor(Number(raw.answeredCount) || 0)),
+      totalQuestions: Math.max(0, Math.floor(Number(raw.totalQuestions) || 0)),
+      maxScore: roundScore2(raw.maxScore ?? 100),
+      submitted: Boolean(raw.submitted),
+      submittedAt: Math.max(0, Math.floor(Number(raw.submittedAt) || 0)),
+      answerTimeLeft: Math.max(0, Math.floor(Number(raw.answerTimeLeft) || 0)),
+      locked: Boolean(raw.locked),
+      violationCount: Math.max(0, Math.floor(Number(raw.violationCount) || 0)),
+      isBot: Boolean(raw.isBot),
+    };
+  }
+
+  async saveHostExamResult(
+    summary: Omit<HostExamResultRecord, 'participantCount' | 'submittedCount' | 'averageScore' | 'highestScore'>,
+    entries: HostExamResultEntryRecord[]
+  ): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    if (!PIN_CLEAN_REGEX.test(String(summary.pin || ''))) return false;
+    const safeResultId = sanitizeId(summary.id, 64, 'res');
+    const safeSessionId = sanitizeId(summary.sessionId, 64, 'sess');
+    const safePackId = sanitizeId(summary.packId, 64, 'pack');
+    const boundedEntries = (Array.isArray(entries) ? entries : []).slice(0, 400);
+
+    const participantCount = boundedEntries.length;
+    const submittedCount = boundedEntries.filter((e) => Boolean(e.submitted)).length;
+    const scoreValues = boundedEntries.map((e) => roundScore2(e.score));
+    const highestScore = scoreValues.length > 0 ? Math.max(...scoreValues) : 0;
+    const averageScore =
+      scoreValues.length > 0
+        ? roundScore2(scoreValues.reduce((acc, v) => acc + v, 0) / scoreValues.length)
+        : 0;
+
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+
+      try {
+        const resRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId);
+        const [resSnap, existingEntriesSnap] = await Promise.all([
+          getDoc(resRef),
+          getDocs(
+            query(
+              collection(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries'),
+              where('workspaceId', '==', wsId),
+              where('resultId', '==', safeResultId),
+              limit(450)
+            )
+          ),
+        ]);
+        const existingEntryIds = new Set(existingEntriesSnap.docs.map((d) => d.id));
+
+        const commonSummary = {
+          sessionId: safeSessionId,
+          sessionLabel: clampString(summary.sessionLabel, 80, 'Sesi Ujian'),
+          pin: String(summary.pin).trim(),
+          packId: safePackId,
+          packTitle: clampString(summary.packTitle, 160, 'CBT Studi Qur\'an'),
+          totalQuestions: Math.max(0, Math.min(200, Math.floor(Number(summary.totalQuestions) || 0))),
+          durationSec: Math.max(60, Math.min(10800, Math.floor(Number(summary.durationSec) || 3600))),
+          objPoints: Math.max(0, Math.min(1000, Math.round((Number(summary.objPoints) || 1) * 100) / 100)),
+          isianPoints: Math.max(0, Math.min(1000, Math.round((Number(summary.isianPoints) || 2.5) * 100) / 100)),
+          maxScore: roundScore2(summary.maxScore ?? 100),
+          participantCount: Math.max(0, Math.min(500, participantCount)),
+          submittedCount: Math.max(0, Math.min(500, submittedCount)),
+          averageScore,
+          highestScore,
+          examStartedAt: Math.max(0, Math.floor(Number(summary.examStartedAt) || Date.now())),
+          finishedAt: Math.max(0, Math.floor(Number(summary.finishedAt) || Date.now())),
+          updatedAt: serverTimestamp(),
+        };
+
+        const CHUNK = 180;
+        const firstChunk = boundedEntries.slice(0, CHUNK);
+        const batch0 = writeBatch(db);
+        if (!(await this.attachWorkspaceAuthUpdate(batch0))) return false;
+
+        if (resSnap.exists()) {
+          batch0.update(resRef, commonSummary);
+        } else {
+          batch0.set(resRef, {
+            id: safeResultId,
+            workspaceId: wsId,
+            ...commonSummary,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        for (const item of firstChunk) {
+          const safeEntryId = sanitizeId(item.id || (item.nim ? `nim_${item.nim.toLowerCase()}` : 'p'), 64, 'p');
+          const entryRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries', safeEntryId);
+          const entryCommon = {
+            pin: String(summary.pin).trim(),
+            nim: normalizeNim(item.nim || ''),
+            name: clampString(item.name, 80, 'Mahasiswa'),
+            className: clampString(item.className, 60, ''),
+            score: roundScore2(item.score),
+            correctCount: Math.max(0, Math.min(200, Math.floor(Number(item.correctCount) || 0))),
+            answeredCount: Math.max(0, Math.min(200, Math.floor(Number(item.answeredCount) || 0))),
+            totalQuestions: Math.max(0, Math.min(200, Math.floor(Number(item.totalQuestions ?? summary.totalQuestions) || 0))),
+            maxScore: roundScore2(item.maxScore ?? summary.maxScore ?? 100),
+            submitted: Boolean(item.submitted),
+            submittedAt: Math.max(0, Math.floor(Number(item.submittedAt) || 0)),
+            answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(item.answerTimeLeft) || 0))),
+            locked: Boolean(item.locked),
+            violationCount: Math.max(0, Math.min(100, Math.floor(Number(item.violationCount) || 0))),
+            isBot: Boolean(item.isBot),
+            updatedAt: serverTimestamp(),
+          };
+          if (existingEntryIds.has(safeEntryId)) {
+            batch0.update(entryRef, entryCommon);
+          } else {
+            batch0.set(entryRef, {
+              id: safeEntryId,
+              workspaceId: wsId,
+              resultId: safeResultId,
+              ...entryCommon,
+              createdAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch0.commit();
+
+        for (let i = CHUNK; i < boundedEntries.length; i += CHUNK) {
+          const chunk = boundedEntries.slice(i, i + CHUNK);
+          const batch = writeBatch(db);
+          if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
+          for (const item of chunk) {
+            const safeEntryId = sanitizeId(item.id || (item.nim ? `nim_${item.nim.toLowerCase()}` : 'p'), 64, 'p');
+            const entryRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries', safeEntryId);
+            const entryCommon = {
+              pin: String(summary.pin).trim(),
+              nim: normalizeNim(item.nim || ''),
+              name: clampString(item.name, 80, 'Mahasiswa'),
+              className: clampString(item.className, 60, ''),
+              score: roundScore2(item.score),
+              correctCount: Math.max(0, Math.min(200, Math.floor(Number(item.correctCount) || 0))),
+              answeredCount: Math.max(0, Math.min(200, Math.floor(Number(item.answeredCount) || 0))),
+              totalQuestions: Math.max(0, Math.min(200, Math.floor(Number(item.totalQuestions ?? summary.totalQuestions) || 0))),
+              maxScore: roundScore2(item.maxScore ?? summary.maxScore ?? 100),
+              submitted: Boolean(item.submitted),
+              submittedAt: Math.max(0, Math.floor(Number(item.submittedAt) || 0)),
+              answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(item.answerTimeLeft) || 0))),
+              locked: Boolean(item.locked),
+              violationCount: Math.max(0, Math.min(100, Math.floor(Number(item.violationCount) || 0))),
+              isBot: Boolean(item.isBot),
+              updatedAt: serverTimestamp(),
+            };
+            if (existingEntryIds.has(safeEntryId)) {
+              batch.update(entryRef, entryCommon);
+            } else {
+              batch.set(entryRef, {
+                id: safeEntryId,
+                workspaceId: wsId,
+                resultId: safeResultId,
+                ...entryCommon,
+                createdAt: serverTimestamp(),
+              });
+            }
+          }
+          await batch.commit();
+        }
+        return true;
+      } catch (error) {
+        console.warn('Gagal menyimpan arsip nilai ujian ke HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  async loadHostExamResultEntries(resultId: string): Promise<HostExamResultEntryRecord[]> {
+    if (!this.hasHostWorkspace()) return [];
+    const wsId = this.hostWorkspaceId;
+    const safeResultId = sanitizeId(resultId, 64, 'res');
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries'),
+          where('workspaceId', '==', wsId),
+          where('resultId', '==', safeResultId),
+          limit(450)
+        )
+      );
+      return snap.docs
+        .map((d) => this.firestoreDocToHostExamResultEntry(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => (b.score - a.score) || (b.correctCount - a.correctCount) || a.name.localeCompare(b.name, 'id'));
+    } catch (error) {
+      console.warn('Gagal memuat detail nilai ujian dari HostWorkspace:', error);
+      return [];
+    }
+  }
+
+  async deleteHostExamResult(resultId: string): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const safeResultId = sanitizeId(resultId, 64, 'res');
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const entriesSnap = await getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries'),
+            where('workspaceId', '==', wsId),
+            where('resultId', '==', safeResultId),
+            limit(450)
+          )
+        );
+        const docs = entriesSnap.docs;
+        const CHUNK = 180;
+        for (let i = 0; i < docs.length; i += CHUNK) {
+          const b = writeBatch(db);
+          if (!(await this.attachWorkspaceAuthUpdate(b))) return false;
+          for (const d of docs.slice(i, i + CHUNK)) {
+            b.delete(d.ref);
+          }
+          await b.commit();
+        }
+        const bFinal = writeBatch(db);
+        if (!(await this.attachWorkspaceAuthUpdate(bFinal))) return false;
+        bFinal.delete(doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId));
+        await bFinal.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal menghapus arsip nilai ujian:', error);
+        return false;
+      }
+    });
+  }
+
+  async upsertWorkspaceStudent(record: StudentRosterRecord): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const nim = normalizeNim(record.nim);
+    const name = clampString(record.name, 80, '');
+    const className = clampString(record.className, 60, '');
+    if (!NIM_VALID_REGEX.test(nim) || !name) return false;
+
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const ref = doc(db, 'hostWorkspaces', wsId, 'students', nim);
+        const pubRef = doc(db, 'students', nim);
+        const [snap, pubSnap] = await Promise.all([getDoc(ref), getDoc(pubRef)]);
+        const batch = writeBatch(db);
+        if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
+
+        const locked = Boolean(record.locked);
+        const lockedAt = Math.max(0, Math.floor(Number(record.lockedAt) || 0));
+        const lockReason = clampString(record.lockReason || '', 200, '');
+        const violationCount = Math.max(0, Math.min(100, Math.floor(Number(record.violationCount) || 0)));
+        const rawPin = String(record.lockedPin || '').trim();
+        const lockedPin = PIN_CLEAN_REGEX.test(rawPin) ? rawPin : '';
+
+        if (snap.exists()) {
+          batch.update(ref, {
+            name,
+            className,
+            locked,
+            lockedAt,
+            lockReason,
+            violationCount,
+            lockedPin,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(ref, {
+            nim,
+            workspaceId: wsId,
+            name,
+            className,
+            locked,
+            lockedAt,
+            lockReason,
+            violationCount,
+            lockedPin,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        // Mirror ke /students/{nim} agar login NIM mahasiswa bekerja lintas perangkat walau tanpa Google Sign-In
+        if (!pubSnap.exists()) {
+          batch.set(pubRef, {
+            nim,
+            name,
+            className,
+            locked: false,
+            lockedAt: 0,
+            lockReason: '',
+            violationCount: 0,
+            lockedPin: '',
+            ownerId: wsId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const pubOwner = String((pubSnap.data() as Record<string, unknown>).ownerId || '');
+          if (pubOwner === wsId || Boolean(auth.currentUser)) {
+            batch.update(pubRef, {
+              name,
+              className,
+              locked,
+              lockedAt,
+              lockReason,
+              violationCount,
+              lockedPin,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+
+        await batch.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal menyimpan mahasiswa ke HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  async bulkUpsertWorkspaceStudents(records: StudentRosterRecord[]): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const dedup = new Map<string, StudentRosterRecord>();
+    for (const r of Array.isArray(records) ? records : []) {
+      const nim = normalizeNim(r.nim);
+      const name = clampString(r.name, 80, '');
+      if (!NIM_VALID_REGEX.test(nim) || !name) continue;
+      dedup.set(nim, {
+        ...r,
+        nim,
+        name,
+        className: clampString(r.className, 60, ''),
+      });
+    }
+    const list = Array.from(dedup.values());
+    if (list.length === 0) return true;
+
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const existingSnap = await getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'students'),
+            where('workspaceId', '==', wsId),
+            limit(500)
+          )
+        );
+        const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+        const CHUNK = 90;
+        for (let i = 0; i < list.length; i += CHUNK) {
+          const slice = list.slice(i, i + CHUNK);
+          const pubSnaps = await Promise.all(
+            slice.map((rec) => getDoc(doc(db, 'students', rec.nim)).catch(() => null))
+          );
+
+          const batch = writeBatch(db);
+          if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
+          slice.forEach((rec, idx) => {
+            const ref = doc(db, 'hostWorkspaces', wsId, 'students', rec.nim);
+            const rawPin = String(rec.lockedPin || '').trim();
+            const lockedPin = PIN_CLEAN_REGEX.test(rawPin) ? rawPin : '';
+            const fields = {
+              name: rec.name,
+              className: rec.className,
+              locked: Boolean(rec.locked),
+              lockedAt: Math.max(0, Math.floor(Number(rec.lockedAt) || 0)),
+              lockReason: clampString(rec.lockReason || '', 200, ''),
+              violationCount: Math.max(0, Math.min(100, Math.floor(Number(rec.violationCount) || 0))),
+              lockedPin,
+              updatedAt: serverTimestamp(),
+            };
+            if (existingIds.has(rec.nim)) {
+              batch.update(ref, fields);
+            } else {
+              batch.set(ref, {
+                nim: rec.nim,
+                workspaceId: wsId,
+                ...fields,
+                createdAt: serverTimestamp(),
+              });
+            }
+
+            // Mirror ke /students/{nim} agar lookup NIM siswa lintas perangkat langsung aktif
+            const pubRef = doc(db, 'students', rec.nim);
+            const pubSnap = pubSnaps[idx];
+            if (pubSnap && !pubSnap.exists()) {
+              batch.set(pubRef, {
+                nim: rec.nim,
+                name: rec.name,
+                className: rec.className,
+                locked: false,
+                lockedAt: 0,
+                lockReason: '',
+                violationCount: 0,
+                lockedPin: '',
+                ownerId: wsId,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            } else if (pubSnap && pubSnap.exists()) {
+              const pubOwner = String((pubSnap.data() as Record<string, unknown>).ownerId || '');
+              if (pubOwner === wsId || Boolean(auth.currentUser)) {
+                batch.update(pubRef, fields);
+              }
+            }
+          });
+          await batch.commit();
+        }
+        return true;
+      } catch (error) {
+        console.warn('Gagal menyinkronkan daftar mahasiswa ke HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  async deleteWorkspaceStudent(rawNim: string): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const nim = normalizeNim(rawNim);
+    if (!NIM_VALID_REGEX.test(nim)) return false;
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const pubRef = doc(db, 'students', nim);
+        const pubSnap = await getDoc(pubRef).catch(() => null);
+        const batch = writeBatch(db);
+        if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
+        batch.delete(doc(db, 'hostWorkspaces', wsId, 'students', nim));
+        if (pubSnap && pubSnap.exists()) {
+          const pubOwner = String((pubSnap.data() as Record<string, unknown>).ownerId || '');
+          if (pubOwner === wsId || Boolean(auth.currentUser)) {
+            batch.delete(pubRef);
+          }
+        }
+        await batch.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal menghapus mahasiswa di HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  async clearAllWorkspaceStudents(): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'hostWorkspaces', wsId, 'students'),
+            where('workspaceId', '==', wsId),
+            limit(500)
+          )
+        );
+        const CHUNK = 90;
+        for (let i = 0; i < snap.docs.length; i += CHUNK) {
+          const slice = snap.docs.slice(i, i + CHUNK);
+          const pubSnaps = await Promise.all(
+            slice.map((d) => getDoc(doc(db, 'students', d.id)).catch(() => null))
+          );
+          const batch = writeBatch(db);
+          if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
+          slice.forEach((d, idx) => {
+            batch.delete(d.ref);
+            const pubSnap = pubSnaps[idx];
+            if (pubSnap && pubSnap.exists()) {
+              const pubOwner = String((pubSnap.data() as Record<string, unknown>).ownerId || '');
+              if (pubOwner === wsId || Boolean(auth.currentUser)) {
+                batch.delete(doc(db, 'students', d.id));
+              }
+            }
+          });
+          await batch.commit();
+        }
+        return true;
+      } catch (error) {
+        console.warn('Gagal menghapus seluruh mahasiswa di HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  subscribeHostWorkspace(callbacks: {
+    onSessionsChanged?: (
+      sessions: Array<{
+        id: string;
+        label: string;
+        createdAt: number;
+        room: {
+          pin: string;
+          packId: string;
+          timePerQuestion: number;
+          objPoints: number;
+          isianPoints: number;
+          phase: string;
+          currentQIndex: number;
+          players: LiveRoomPlayerPayload[];
+          questionStartTime: number;
+          timeLeft: number;
+        };
+      }>
+    ) => void;
+    onPackUpdated?: (pack: AppPack) => void;
+    onPackRemoved?: (packId: string) => void;
+    onStudentsChanged?: (students: StudentRosterRecord[]) => void;
+    onExamResultsChanged?: (results: HostExamResultRecord[]) => void;
+  }): void {
+    this.stopHostWorkspaceListeners();
+    if (!this.hasHostWorkspace()) return;
+    const wsId = this.hostWorkspaceId;
+
+    // 1. Live listener sesi (PIN, label, timer, bobot, phase)
+    const sessionsQuery = query(
+      collection(db, 'hostWorkspaces', wsId, 'sessions'),
+      where('workspaceId', '==', wsId),
+      limit(30)
+    );
+    const unsubSessions = onSnapshot(
+      sessionsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => this.firestoreDocToWorkspaceSession(d.id, d.data() as Record<string, unknown>))
+          .filter((s) => PIN_CLEAN_REGEX.test(s.room.pin) && s.room.phase !== 'CLOSED')
+          .sort((a, b) => a.createdAt - b.createdAt);
+        if (callbacks.onSessionsChanged) {
+          callbacks.onSessionsChanged(list);
+        }
+      },
+      (err) => {
+        console.warn('HostWorkspace sessions listener warning:', err);
+      }
+    );
+    this.hostWorkspaceUnsubs.push(unsubSessions);
+
+    // 2. Live listener paket soal & isi soalnya
+    const packsQuery = query(
+      collection(db, 'hostWorkspaces', wsId, 'packs'),
+      where('workspaceId', '==', wsId),
+      limit(30)
+    );
+    let knownPackIds = new Set<string>();
+    const unsubPacks = onSnapshot(
+      packsQuery,
+      async (snap) => {
+        const currentIds = new Set<string>();
+        for (const change of snap.docChanges()) {
+          const pd = change.doc.data() as Record<string, unknown>;
+          const packId = String(pd.id || change.doc.id);
+          if (change.type === 'removed') {
+            if (callbacks.onPackRemoved) callbacks.onPackRemoved(packId);
+            continue;
+          }
+          currentIds.add(packId);
+          try {
+            const qSnap = await getDocs(
+              query(
+                collection(db, 'hostWorkspaces', wsId, 'packs', packId, 'questions'),
+                where('workspaceId', '==', wsId),
+                where('packId', '==', packId),
+                limit(200)
+              )
+            );
+            const questions = qSnap.docs
+              .map((qd) => firestoreDocToAppQuestion(qd.id, qd.data() as Record<string, unknown>))
+              .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+            if (callbacks.onPackUpdated) {
+              callbacks.onPackUpdated({
+                id: packId,
+                title: typeof pd.title === 'string' ? pd.title : 'Paket CBT',
+                subtitle: typeof pd.subtitle === 'string' ? pd.subtitle : 'Bank Soal Studi Qur\'an',
+                badge: typeof pd.badge === 'string' ? pd.badge : 'CBT',
+                themeColor: typeof pd.themeColor === 'string' ? pd.themeColor : 'teal',
+                questions,
+              });
+            }
+          } catch (err) {
+            console.warn(`Gagal refresh soal pack ${packId}:`, err);
+          }
+        }
+        snap.docs.forEach((d) => currentIds.add(String((d.data() as Record<string, unknown>).id || d.id)));
+        knownPackIds.forEach((oldId) => {
+          if (!currentIds.has(oldId) && callbacks.onPackRemoved) {
+            callbacks.onPackRemoved(oldId);
+          }
+        });
+        knownPackIds = currentIds;
+      },
+      (err) => {
+        console.warn('HostWorkspace packs listener warning:', err);
+      }
+    );
+    this.hostWorkspaceUnsubs.push(unsubPacks);
+
+    // 3. Live listener daftar mahasiswa & status blokir
+    const studentsQuery = query(
+      collection(db, 'hostWorkspaces', wsId, 'students'),
+      where('workspaceId', '==', wsId),
+      limit(500)
+    );
+    const unsubStudents = onSnapshot(
+      studentsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            return {
+              nim: normalizeNim(raw.nim || d.id),
+              name: clampString(raw.name, 80, ''),
+              className: clampString(raw.className, 60, ''),
+              locked: Boolean(raw.locked),
+              lockedAt: typeof raw.lockedAt === 'number' ? raw.lockedAt : 0,
+              lockReason: typeof raw.lockReason === 'string' ? raw.lockReason : '',
+              violationCount: typeof raw.violationCount === 'number' ? raw.violationCount : 0,
+              lockedPin: typeof raw.lockedPin === 'string' ? raw.lockedPin : '',
+            };
+          })
+          .filter((s) => NIM_VALID_REGEX.test(s.nim) && Boolean(s.name))
+          .sort((a, b) => a.nim.localeCompare(b.nim, 'id'));
+        if (callbacks.onStudentsChanged) {
+          callbacks.onStudentsChanged(list);
+        }
+      },
+      (err) => {
+        console.warn('HostWorkspace students listener warning:', err);
+      }
+    );
+    this.hostWorkspaceUnsubs.push(unsubStudents);
+
+    // 4. Live listener arsip riwayat nilai ujian permanen
+    const resultsQuery = query(
+      collection(db, 'hostWorkspaces', wsId, 'examResults'),
+      where('workspaceId', '==', wsId),
+      limit(80)
+    );
+    const unsubResults = onSnapshot(
+      resultsQuery,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => this.firestoreDocToHostExamResult(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
+        if (callbacks.onExamResultsChanged) {
+          callbacks.onExamResultsChanged(list);
+        }
+      },
+      (err) => {
+        console.warn('HostWorkspace examResults listener warning:', err);
+      }
+    );
+    this.hostWorkspaceUnsubs.push(unsubResults);
   }
 }
 

@@ -81,6 +81,19 @@ service cloud.firestore {
       );
     }
 
+    function isValidWorkspaceId(id) {
+      return id is string &&
+        id.size() == 27 &&
+        id.matches('^ws_[a-f0-9]{24}$');
+    }
+
+    function isVerifiedWorkspaceHost(workspaceId) {
+      return isAdmin() || (
+        exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/auth/secret) &&
+        getAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/auth/secret).data.updatedAt == request.time
+      );
+    }
+
     // =========================================================================
     // Validation Blueprints (Synchronized with firebase-blueprint.json)
     // =========================================================================
@@ -352,7 +365,7 @@ service cloud.firestore {
         data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 16 &&
         data.avatarLabel is string && data.avatarLabel.size() >= 1 && data.avatarLabel.size() <= 40 &&
         data.avatarBg is string && data.avatarBg.size() >= 1 && data.avatarBg.size() <= 80 &&
-        data.score is int && data.score >= 0 && data.score <= 1000000 &&
+        (data.score is int || data.score is float) && data.score >= 0 && data.score <= 1000000 &&
         data.lastDelta is int && data.lastDelta >= 0 && data.lastDelta <= 5000 &&
         data.lastBasePoints is int && data.lastBasePoints >= 0 && data.lastBasePoints <= 2000 &&
         data.lastStreakBonus is int && data.lastStreakBonus >= 0 && data.lastStreakBonus <= 1000 &&
@@ -423,9 +436,12 @@ service cloud.firestore {
             existsAfter(/databases/$(database)/documents/liveRooms/$(newData.lockedPin)/players/$('nim_' + nim.lower())) &&
             getAfter(/databases/$(database)/documents/liveRooms/$(newData.lockedPin)/players/$('nim_' + nim.lower())).data.locked == true
           ) ||
-          // Tier 1: Verified Dosen/Admin updates student details or unlocks/resets locked account
+          // Tier 1: Verified Dosen/Admin (Google Auth OR cryptographic HostWorkspace proof) updates student details or unlocks/resets locked account
           (
-            isAdmin() &&
+            (
+              isAdmin() ||
+              (isValidWorkspaceId(oldData.ownerId) && isVerifiedWorkspaceHost(oldData.ownerId))
+            ) &&
             newData.diff(oldData).affectedKeys().hasOnly([
               'name', 'className', 'locked', 'lockedAt', 'lockReason',
               'violationCount', 'lockedPin', 'updatedAt'
@@ -526,6 +542,215 @@ service cloud.firestore {
         );
     }
 
+    function isValidHostWorkspace(data, workspaceId) {
+      return data.keys().hasAll([
+          'id', 'ownerLabel', 'activeSessionId', 'revision', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerLabel', 'activeSessionId', 'revision', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidWorkspaceId(data.id) &&
+        data.id == workspaceId &&
+        data.ownerLabel is string && data.ownerLabel.size() >= 1 && data.ownerLabel.size() <= 80 &&
+        data.activeSessionId is string && data.activeSessionId.size() <= 64 && data.activeSessionId.matches('^[a-zA-Z0-9_\\-]*$') &&
+        data.revision is int && data.revision >= 0 && data.revision <= 100000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHostWorkspaceAuth(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'workspaceKey', 'nonce', 'proof', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'workspaceKey', 'nonce', 'proof', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidWorkspaceId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        data.workspaceKey is string && data.workspaceKey.size() >= 32 && data.workspaceKey.size() <= 64 && data.workspaceKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.nonce is string && data.nonce.size() >= 8 && data.nonce.size() <= 64 && data.nonce.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.proof is string && data.proof.size() == 64 && data.proof.matches('^[0-9A-F]{64}$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHostWorkspaceSession(data, workspaceId, sessionId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'label', 'pin', 'packId', 'timePerQuestion',
+          'objPoints', 'isianPoints', 'phase', 'currentQIndex',
+          'questionStartTime', 'timeLeft', 'createdAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'label', 'pin', 'packId', 'timePerQuestion',
+          'objPoints', 'isianPoints', 'phase', 'currentQIndex',
+          'questionStartTime', 'timeLeft', 'createdAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShortId(data.id) &&
+        data.id == sessionId &&
+        isValidWorkspaceId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+        isValidPin(data.pin) &&
+        isValidShortId(data.packId) &&
+        data.timePerQuestion is int && data.timePerQuestion >= 60 && data.timePerQuestion <= 10800 &&
+        (data.objPoints is int || data.objPoints is float) && data.objPoints >= 0 && data.objPoints <= 1000 &&
+        (data.isianPoints is int || data.isianPoints is float) && data.isianPoints >= 0 && data.isianPoints <= 1000 &&
+        data.phase is string && data.phase in ['LOBBY', 'QUESTION', 'LEADERBOARD', 'FINAL', 'CLOSED'] &&
+        data.currentQIndex is int && data.currentQIndex >= -1 && data.currentQIndex <= 200 &&
+        data.questionStartTime is int && data.questionStartTime >= 0 &&
+        data.timeLeft is int && data.timeLeft >= 0 && data.timeLeft <= 10800 &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHostWorkspacePack(data, workspaceId, packId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'title', 'subtitle', 'badge', 'themeColor',
+          'questionCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'title', 'subtitle', 'badge', 'themeColor',
+          'questionCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShortId(data.id) &&
+        data.id == packId &&
+        isValidWorkspaceId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.subtitle is string && data.subtitle.size() >= 1 && data.subtitle.size() <= 240 &&
+        data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 60 &&
+        data.themeColor is string && data.themeColor.size() >= 1 && data.themeColor.size() <= 40 &&
+        data.questionCount is int && data.questionCount >= 0 && data.questionCount <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHostWorkspaceQuestion(data, workspaceId, packId, questionId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'packId', 'orderIndex', 'type', 'topic', 'question', 'arabic',
+          'options', 'correct', 'words', 'explanation', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'packId', 'orderIndex', 'type', 'topic', 'question', 'arabic',
+          'options', 'correct', 'words', 'explanation', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShortId(data.id) &&
+        data.id == questionId &&
+        isValidWorkspaceId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidShortId(data.packId) &&
+        data.packId == packId &&
+        data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 500 &&
+        data.type is string && data.type in ['mcq', 'tf', 'arrange', 'isian'] &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
+        data.question is string && data.question.size() >= 1 && data.question.size() <= 500 &&
+        data.arabic is string && data.arabic.size() >= 0 && data.arabic.size() <= 500 &&
+        data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 1000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidOptionsForType(data);
+    }
+
+    function isValidHostWorkspaceStudent(data, workspaceId, nim) {
+      return data.keys().hasAll([
+          'nim', 'workspaceId', 'name', 'className', 'locked', 'lockedAt',
+          'lockReason', 'violationCount', 'lockedPin', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'nim', 'workspaceId', 'name', 'className', 'locked', 'lockedAt',
+          'lockReason', 'violationCount', 'lockedPin', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidNim(data.nim) &&
+        data.nim == nim &&
+        isValidWorkspaceId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.className is string && data.className.size() >= 0 && data.className.size() <= 60 &&
+        data.locked is bool &&
+        data.lockedAt is int && data.lockedAt >= 0 &&
+        data.lockReason is string && data.lockReason.size() >= 0 && data.lockReason.size() <= 200 &&
+        data.violationCount is int && data.violationCount >= 0 && data.violationCount <= 100 &&
+        data.lockedPin is string && (data.lockedPin == '' || isValidPin(data.lockedPin)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHostExamResult(data, workspaceId, resultId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'sessionId', 'sessionLabel', 'pin', 'packId', 'packTitle',
+          'totalQuestions', 'durationSec', 'objPoints', 'isianPoints', 'maxScore',
+          'participantCount', 'submittedCount', 'averageScore', 'highestScore',
+          'examStartedAt', 'finishedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'sessionId', 'sessionLabel', 'pin', 'packId', 'packTitle',
+          'totalQuestions', 'durationSec', 'objPoints', 'isianPoints', 'maxScore',
+          'participantCount', 'submittedCount', 'averageScore', 'highestScore',
+          'examStartedAt', 'finishedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShortId(data.id) &&
+        data.id == resultId &&
+        isValidWorkspaceId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidShortId(data.sessionId) &&
+        data.sessionLabel is string && data.sessionLabel.size() >= 1 && data.sessionLabel.size() <= 80 &&
+        isValidPin(data.pin) &&
+        isValidShortId(data.packId) &&
+        data.packTitle is string && data.packTitle.size() >= 1 && data.packTitle.size() <= 160 &&
+        data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 200 &&
+        data.durationSec is int && data.durationSec >= 60 && data.durationSec <= 10800 &&
+        (data.objPoints is int || data.objPoints is float) && data.objPoints >= 0 && data.objPoints <= 1000 &&
+        (data.isianPoints is int || data.isianPoints is float) && data.isianPoints >= 0 && data.isianPoints <= 1000 &&
+        (data.maxScore is int || data.maxScore is float) && data.maxScore >= 0 && data.maxScore <= 1000000 &&
+        data.participantCount is int && data.participantCount >= 0 && data.participantCount <= 500 &&
+        data.submittedCount is int && data.submittedCount >= 0 && data.submittedCount <= 500 &&
+        (data.averageScore is int || data.averageScore is float) && data.averageScore >= 0 && data.averageScore <= 1000000 &&
+        (data.highestScore is int || data.highestScore is float) && data.highestScore >= 0 && data.highestScore <= 1000000 &&
+        data.examStartedAt is int && data.examStartedAt >= 0 &&
+        data.finishedAt is int && data.finishedAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHostExamResultEntry(data, workspaceId, resultId, entryId) {
+      return data.keys().hasAll([
+          'id', 'workspaceId', 'resultId', 'pin', 'nim', 'name', 'className',
+          'score', 'correctCount', 'answeredCount', 'totalQuestions', 'maxScore',
+          'submitted', 'submittedAt', 'answerTimeLeft', 'locked', 'violationCount',
+          'isBot', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'workspaceId', 'resultId', 'pin', 'nim', 'name', 'className',
+          'score', 'correctCount', 'answeredCount', 'totalQuestions', 'maxScore',
+          'submitted', 'submittedAt', 'answerTimeLeft', 'locked', 'violationCount',
+          'isBot', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidShortId(data.id) &&
+        data.id == entryId &&
+        isValidWorkspaceId(data.workspaceId) &&
+        data.workspaceId == workspaceId &&
+        isValidShortId(data.resultId) &&
+        data.resultId == resultId &&
+        isValidPin(data.pin) &&
+        isValidOptionalNim(data.nim) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.className is string && data.className.size() >= 0 && data.className.size() <= 60 &&
+        (data.score is int || data.score is float) && data.score >= 0 && data.score <= 1000000 &&
+        data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 200 &&
+        data.answeredCount is int && data.answeredCount >= 0 && data.answeredCount <= 200 &&
+        data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 200 &&
+        (data.maxScore is int || data.maxScore is float) && data.maxScore >= 0 && data.maxScore <= 1000000 &&
+        data.submitted is bool &&
+        data.submittedAt is int && data.submittedAt >= 0 &&
+        data.answerTimeLeft is int && data.answerTimeLeft >= 0 && data.answerTimeLeft <= 10800 &&
+        data.locked is bool &&
+        data.violationCount is int && data.violationCount >= 0 && data.violationCount <= 100 &&
+        data.isBot is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection: /admins/{adminId}
     // =========================================================================
@@ -560,10 +785,8 @@ service cloud.firestore {
         resource.data.ownerId == request.auth.uid
       );
 
-      allow create: if isVerifiedSignedIn() &&
-        isValidNim(nim) &&
+      allow create: if isValidNim(nim) &&
         isValidStudentRecord(incoming(), nim) &&
-        incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (!('locked' in incoming()) || incoming().locked == false) &&
@@ -571,15 +794,20 @@ service cloud.firestore {
         (!('lockReason' in incoming()) || incoming().lockReason == '') &&
         (!('violationCount' in incoming()) || incoming().violationCount == 0) &&
         (!('lockedPin' in incoming()) || incoming().lockedPin == '') &&
-        isAdmin();
+        (
+          (isVerifiedSignedIn() && incoming().ownerId == request.auth.uid && isAdmin()) ||
+          (isValidWorkspaceId(incoming().ownerId) && isVerifiedWorkspaceHost(incoming().ownerId))
+        );
 
       allow update: if isValidNim(nim) &&
         isValidStudentRecord(request.resource.data, nim) &&
         isStudentDocUpdateAllowed(resource.data, request.resource.data, nim);
 
-      allow delete: if isVerifiedSignedIn() &&
-        isValidNim(nim) &&
-        isAdmin();
+      allow delete: if isValidNim(nim) &&
+        (
+          (isVerifiedSignedIn() && isAdmin()) ||
+          (isValidWorkspaceId(existing().ownerId) && isVerifiedWorkspaceHost(existing().ownerId))
+        );
     }
 
     // =========================================================================
@@ -838,6 +1066,311 @@ service cloud.firestore {
           isValidShortId(playerId) &&
           isVerifiedRoomHost(pin) &&
           exists(/databases/$(database)/documents/liveRooms/$(pin));
+      }
+    }
+
+    // =========================================================================
+    // Collection: /hostWorkspaces/{workspaceId}
+    // Cross-device lecturer workspace keyed by deterministic HMAC workspaceId
+    // =========================================================================
+    match /hostWorkspaces/{workspaceId} {
+      allow get: if isValidWorkspaceId(workspaceId);
+
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isValidWorkspaceId(workspaceId) &&
+        isValidHostWorkspace(incoming(), workspaceId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() || (
+            existsAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/auth/secret) &&
+            getAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/auth/secret).data.workspaceId == workspaceId &&
+            getAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/auth/secret).data.createdAt == request.time
+          )
+        );
+
+      allow update: if isValidWorkspaceId(workspaceId) &&
+        isValidHostWorkspace(incoming(), workspaceId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isVerifiedWorkspaceHost(workspaceId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'ownerLabel', 'activeSessionId', 'revision', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedSignedIn() &&
+        isValidWorkspaceId(workspaceId) &&
+        isAdmin();
+
+      // Write-only cryptographic secret proof for lecturer workspace writes
+      match /auth/{authDocId} {
+        allow read: if false;
+
+        allow create: if isValidWorkspaceId(workspaceId) &&
+          authDocId == 'secret' &&
+          isValidHostWorkspaceAuth(incoming(), workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          getAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)).data.id == workspaceId;
+
+        allow update: if isValidWorkspaceId(workspaceId) &&
+          authDocId == 'secret' &&
+          isValidHostWorkspaceAuth(incoming(), workspaceId) &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().workspaceKey == existing().workspaceKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().nonce != existing().nonce &&
+          incoming().proof == hashing.sha256(incoming().nonce + ':' + existing().workspaceKey).toHexString().upper() &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'nonce', 'proof', 'updatedAt'
+          ]) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId));
+
+        allow delete: if isVerifiedSignedIn() &&
+          isValidWorkspaceId(workspaceId) &&
+          authDocId == 'secret' &&
+          isAdmin();
+      }
+
+      // Synced lecturer exam sessions (PIN, label, duration, weights, phase)
+      match /sessions/{sessionId} {
+        allow get: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(sessionId) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId));
+
+        allow list: if isValidWorkspaceId(workspaceId) &&
+          resource.data.workspaceId == workspaceId;
+
+        allow create: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(sessionId) &&
+          isValidHostWorkspaceSession(incoming(), workspaceId, sessionId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId);
+
+        allow update: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(sessionId) &&
+          isValidHostWorkspaceSession(incoming(), workspaceId, sessionId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'pin', 'packId', 'timePerQuestion', 'objPoints', 'isianPoints',
+            'phase', 'currentQIndex', 'questionStartTime', 'timeLeft', 'createdAtMs', 'updatedAt'
+          ]);
+
+        allow delete: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(sessionId) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId);
+      }
+
+      // Synced quiz packs created/edited by the lecturer across devices
+      match /packs/{packId} {
+        allow get: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(packId) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId));
+
+        allow list: if isValidWorkspaceId(workspaceId) &&
+          resource.data.workspaceId == workspaceId;
+
+        allow create: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(packId) &&
+          isValidHostWorkspacePack(incoming(), workspaceId, packId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId);
+
+        allow update: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(packId) &&
+          isValidHostWorkspacePack(incoming(), workspaceId, packId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'subtitle', 'badge', 'themeColor', 'questionCount', 'updatedAt'
+          ]);
+
+        allow delete: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(packId) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId);
+
+        match /questions/{questionId} {
+          allow get: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(packId) &&
+            isValidShortId(questionId) &&
+            exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/packs/$(packId));
+
+          allow list: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(packId) &&
+            resource.data.workspaceId == workspaceId &&
+            resource.data.packId == packId;
+
+          allow create: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(packId) &&
+            isValidShortId(questionId) &&
+            isValidHostWorkspaceQuestion(incoming(), workspaceId, packId, questionId) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            existsAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/packs/$(packId)) &&
+            isVerifiedWorkspaceHost(workspaceId);
+
+          allow update: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(packId) &&
+            isValidShortId(questionId) &&
+            isValidHostWorkspaceQuestion(incoming(), workspaceId, packId, questionId) &&
+            incoming().id == existing().id &&
+            incoming().workspaceId == existing().workspaceId &&
+            incoming().packId == existing().packId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/packs/$(packId)) &&
+            isVerifiedWorkspaceHost(workspaceId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'orderIndex', 'type', 'topic', 'question', 'arabic',
+              'options', 'correct', 'words', 'explanation', 'updatedAt'
+            ]);
+
+          allow delete: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(packId) &&
+            isValidShortId(questionId) &&
+            exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/packs/$(packId)) &&
+            isVerifiedWorkspaceHost(workspaceId);
+        }
+      }
+
+      // Synced student roster & lock states inside the lecturer workspace
+      match /students/{nim} {
+        allow get: if isValidWorkspaceId(workspaceId) &&
+          isValidNim(nim) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId));
+
+        allow list: if isValidWorkspaceId(workspaceId) &&
+          resource.data.workspaceId == workspaceId;
+
+        allow create: if isValidWorkspaceId(workspaceId) &&
+          isValidNim(nim) &&
+          isValidHostWorkspaceStudent(incoming(), workspaceId, nim) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId);
+
+        allow update: if isValidWorkspaceId(workspaceId) &&
+          isValidNim(nim) &&
+          isValidHostWorkspaceStudent(incoming(), workspaceId, nim) &&
+          incoming().nim == existing().nim &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'className', 'locked', 'lockedAt', 'lockReason',
+            'violationCount', 'lockedPin', 'updatedAt'
+          ]);
+
+        allow delete: if isValidWorkspaceId(workspaceId) &&
+          isValidNim(nim) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId);
+      }
+
+      // Permanent archived exam results synced across all lecturer devices
+      match /examResults/{resultId} {
+        allow get: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(resultId) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId));
+
+        allow list: if isValidWorkspaceId(workspaceId) &&
+          resource.data.workspaceId == workspaceId;
+
+        allow create: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(resultId) &&
+          isValidHostExamResult(incoming(), workspaceId, resultId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId);
+
+        allow update: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(resultId) &&
+          isValidHostExamResult(incoming(), workspaceId, resultId) &&
+          incoming().id == existing().id &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'sessionId', 'sessionLabel', 'pin', 'packId', 'packTitle',
+            'totalQuestions', 'durationSec', 'objPoints', 'isianPoints', 'maxScore',
+            'participantCount', 'submittedCount', 'averageScore', 'highestScore',
+            'examStartedAt', 'finishedAt', 'updatedAt'
+          ]);
+
+        allow delete: if isValidWorkspaceId(workspaceId) &&
+          isValidShortId(resultId) &&
+          exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)) &&
+          isVerifiedWorkspaceHost(workspaceId);
+
+        match /entries/{entryId} {
+          allow get: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(resultId) &&
+            isValidShortId(entryId) &&
+            exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/examResults/$(resultId));
+
+          allow list: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(resultId) &&
+            resource.data.workspaceId == workspaceId &&
+            resource.data.resultId == resultId;
+
+          allow create: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(resultId) &&
+            isValidShortId(entryId) &&
+            isValidHostExamResultEntry(incoming(), workspaceId, resultId, entryId) &&
+            incoming().createdAt == request.time &&
+            incoming().updatedAt == request.time &&
+            existsAfter(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/examResults/$(resultId)) &&
+            isVerifiedWorkspaceHost(workspaceId);
+
+          allow update: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(resultId) &&
+            isValidShortId(entryId) &&
+            isValidHostExamResultEntry(incoming(), workspaceId, resultId, entryId) &&
+            incoming().id == existing().id &&
+            incoming().workspaceId == existing().workspaceId &&
+            incoming().resultId == existing().resultId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/examResults/$(resultId)) &&
+            isVerifiedWorkspaceHost(workspaceId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pin', 'nim', 'name', 'className', 'score', 'correctCount',
+              'answeredCount', 'totalQuestions', 'maxScore', 'submitted',
+              'submittedAt', 'answerTimeLeft', 'locked', 'violationCount',
+              'isBot', 'updatedAt'
+            ]);
+
+          allow delete: if isValidWorkspaceId(workspaceId) &&
+            isValidShortId(resultId) &&
+            isValidShortId(entryId) &&
+            exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/examResults/$(resultId)) &&
+            isVerifiedWorkspaceHost(workspaceId);
+        }
       }
     }
   }

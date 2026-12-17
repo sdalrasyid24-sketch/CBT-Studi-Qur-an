@@ -415,8 +415,8 @@
           "maxLength": 80
         },
         "score": {
-          "type": "integer",
-          "description": "Host-authoritative total score (0..1000000)."
+          "type": "number",
+          "description": "Host-authoritative total score supporting decimals such as 1.25 weights (0..1000000)."
         },
         "lastDelta": {
           "type": "integer",
@@ -755,6 +755,704 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HostWorkspace": {
+      "title": "HostWorkspace",
+      "description": "Shared multi-device lecturer workspace storing active session pointer and sync revision keyed by an HMAC-derived workspace ID.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Deterministic HMAC-derived workspace identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerLabel": {
+          "type": "string",
+          "description": "Lecturer username label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "activeSessionId": {
+          "type": "string",
+          "description": "Currently selected session ID across lecturer devices.",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "revision": {
+          "type": "integer",
+          "description": "Monotonic workspace revision counter."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was initialized."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last workspace update."
+        }
+      },
+      "required": ["id", "ownerLabel", "activeSessionId", "revision", "createdAt", "updatedAt"]
+    },
+    "HostWorkspaceAuth": {
+      "title": "HostWorkspaceAuth",
+      "description": "Strictly write-only cryptographic secret proof document authorizing cross-device lecturer mutations.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Parent workspace identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceKey": {
+          "type": "string",
+          "description": "Immutable high-entropy lecturer workspace secret key.",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nonce": {
+          "type": "string",
+          "description": "Fresh per-mutation random nonce preventing replay.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "proof": {
+          "type": "string",
+          "description": "Uppercase hex SHA-256 digest of nonce + ':' + workspaceKey.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9A-F]{64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace secret was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest authenticated workspace write."
+        }
+      },
+      "required": ["workspaceId", "workspaceKey", "nonce", "proof", "createdAt", "updatedAt"]
+    },
+    "HostWorkspaceSession": {
+      "title": "HostWorkspaceSession",
+      "description": "Synced CBT exam session entry inside a lecturer workspace ensuring identical PIN, label, duration, scoring weights, and phase across devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Session identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Parent workspace identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Session label such as Sesi 1 or Sesi 2 Kelas B.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "pin": {
+          "type": "string",
+          "description": "6-digit numeric room PIN shared across all lecturer devices.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "packId": {
+          "type": "string",
+          "description": "Selected quiz pack ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timePerQuestion": {
+          "type": "integer",
+          "description": "Total exam duration in seconds (60..10800)."
+        },
+        "objPoints": {
+          "type": "number",
+          "description": "Points per objective question (0..1000)."
+        },
+        "isianPoints": {
+          "type": "number",
+          "description": "Points per short-answer question (0..1000)."
+        },
+        "phase": {
+          "type": "string",
+          "description": "Current session phase.",
+          "enum": ["LOBBY", "QUESTION", "LEADERBOARD", "FINAL", "CLOSED"]
+        },
+        "currentQIndex": {
+          "type": "integer",
+          "description": "Active question index (-1..200)."
+        },
+        "questionStartTime": {
+          "type": "integer",
+          "description": "Epoch milliseconds when exam started."
+        },
+        "timeLeft": {
+          "type": "integer",
+          "description": "Remaining countdown seconds (0..10800)."
+        },
+        "createdAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds for stable session ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when session was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "label",
+        "pin",
+        "packId",
+        "timePerQuestion",
+        "objPoints",
+        "isianPoints",
+        "phase",
+        "currentQIndex",
+        "questionStartTime",
+        "timeLeft",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HostWorkspacePack": {
+      "title": "HostWorkspacePack",
+      "description": "Synced quiz pack metadata stored inside the lecturer workspace for cross-device availability.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Pack identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Parent workspace identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Pack title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Pack subtitle.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "badge": {
+          "type": "string",
+          "description": "Pack badge label.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "themeColor": {
+          "type": "string",
+          "description": "Pack theme color.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "questionCount": {
+          "type": "integer",
+          "description": "Cached count of questions in this pack (0..200)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when pack was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when pack was updated."
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "title",
+        "subtitle",
+        "badge",
+        "themeColor",
+        "questionCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HostWorkspaceQuestion": {
+      "title": "HostWorkspaceQuestion",
+      "description": "Synced individual quiz question inside a lecturer workspace pack.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Question identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Parent workspace identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packId": {
+          "type": "string",
+          "description": "Parent pack identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderIndex": {
+          "type": "integer",
+          "description": "Display order index (0..500)."
+        },
+        "type": {
+          "type": "string",
+          "description": "Question format.",
+          "enum": ["mcq", "tf", "arrange", "isian"]
+        },
+        "topic": {
+          "type": "string",
+          "description": "Question topic.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "question": {
+          "type": "string",
+          "description": "Question prompt text.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "arabic": {
+          "type": "string",
+          "description": "Optional Arabic text.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "options": {
+          "type": "array",
+          "description": "Bounded answer options (0..4)."
+        },
+        "correct": {
+          "type": "integer",
+          "description": "Correct option index (0..3)."
+        },
+        "words": {
+          "type": "array",
+          "description": "Bounded answer keys / words (0..12)."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "Explanation text.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when question was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when question was updated."
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "packId",
+        "orderIndex",
+        "type",
+        "topic",
+        "question",
+        "arabic",
+        "options",
+        "correct",
+        "words",
+        "explanation",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HostWorkspaceStudent": {
+      "title": "HostWorkspaceStudent",
+      "description": "Synced student roster record inside a lecturer workspace for multi-device consistency.",
+      "type": "object",
+      "properties": {
+        "nim": {
+          "type": "string",
+          "description": "Normalized student NIM.",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Parent workspace identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Student full name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "className": {
+          "type": "string",
+          "description": "Optional student class label.",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether account is locked due to minimize violation."
+        },
+        "lockedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when locked."
+        },
+        "lockReason": {
+          "type": "string",
+          "description": "Recorded lock reason.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "violationCount": {
+          "type": "integer",
+          "description": "Violation count (0..100)."
+        },
+        "lockedPin": {
+          "type": "string",
+          "description": "PIN where violation occurred.",
+          "minLength": 0,
+          "maxLength": 6
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated."
+        }
+      },
+      "required": [
+        "nim",
+        "workspaceId",
+        "name",
+        "className",
+        "locked",
+        "lockedAt",
+        "lockReason",
+        "violationCount",
+        "lockedPin",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HostExamResult": {
+      "title": "HostExamResult",
+      "description": "Permanent archived CBT exam session report stored inside the lecturer workspace so exam grades persist across sessions, resets, and devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique archived exam result identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Parent workspace identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Source session identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionLabel": {
+          "type": "string",
+          "description": "Display label of the exam session (e.g. Sesi 1, Sesi 2 Kelas B).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "pin": {
+          "type": "string",
+          "description": "6-digit room PIN used for this exam.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "packId": {
+          "type": "string",
+          "description": "Quiz pack identifier used in this exam.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packTitle": {
+          "type": "string",
+          "description": "Quiz pack display title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total number of questions in the exam (0..200)."
+        },
+        "durationSec": {
+          "type": "integer",
+          "description": "Configured exam duration in seconds (60..10800)."
+        },
+        "objPoints": {
+          "type": "number",
+          "description": "Point weight per objective question (0..1000)."
+        },
+        "isianPoints": {
+          "type": "number",
+          "description": "Point weight per short-answer question (0..1000)."
+        },
+        "maxScore": {
+          "type": "number",
+          "description": "Maximum possible score for the exam (0..1000000)."
+        },
+        "participantCount": {
+          "type": "integer",
+          "description": "Total number of student participants in this exam (0..500)."
+        },
+        "submittedCount": {
+          "type": "integer",
+          "description": "Number of students who submitted their exam (0..500)."
+        },
+        "averageScore": {
+          "type": "number",
+          "description": "Mean exam score across participants (0..1000000)."
+        },
+        "highestScore": {
+          "type": "number",
+          "description": "Highest exam score achieved (0..1000000)."
+        },
+        "examStartedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the exam started."
+        },
+        "finishedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the exam result was recorded or finalized."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when archive document was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when archive document was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "sessionId",
+        "sessionLabel",
+        "pin",
+        "packId",
+        "packTitle",
+        "totalQuestions",
+        "durationSec",
+        "objPoints",
+        "isianPoints",
+        "maxScore",
+        "participantCount",
+        "submittedCount",
+        "averageScore",
+        "highestScore",
+        "examStartedAt",
+        "finishedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HostExamResultEntry": {
+      "title": "HostExamResultEntry",
+      "description": "Individual student exam score row stored in the entries subcollection of a HostExamResult.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Participant or NIM-derived entry identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workspaceId": {
+          "type": "string",
+          "description": "Parent workspace identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "resultId": {
+          "type": "string",
+          "description": "Parent HostExamResult identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pin": {
+          "type": "string",
+          "description": "6-digit room PIN.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "nim": {
+          "type": "string",
+          "description": "Student NIM (empty string for simulation bots).",
+          "minLength": 0,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Student full name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "className": {
+          "type": "string",
+          "description": "Student class or study program.",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "score": {
+          "type": "number",
+          "description": "Exact exam score supporting decimal weights (0..1000000)."
+        },
+        "correctCount": {
+          "type": "integer",
+          "description": "Total correct answers (0..200)."
+        },
+        "answeredCount": {
+          "type": "integer",
+          "description": "Total answered questions (0..200)."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total questions in exam (0..200)."
+        },
+        "maxScore": {
+          "type": "number",
+          "description": "Maximum possible score (0..1000000)."
+        },
+        "submitted": {
+          "type": "boolean",
+          "description": "Whether the student submitted their exam."
+        },
+        "submittedAt": {
+          "type": "integer",
+          "description": "Epoch milliseconds when submitted (0 if not submitted)."
+        },
+        "answerTimeLeft": {
+          "type": "integer",
+          "description": "Seconds remaining on timer when submitted (0..10800)."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "Whether student was locked due to minimize/tab-switch violation."
+        },
+        "violationCount": {
+          "type": "integer",
+          "description": "Recorded violation count (0..100)."
+        },
+        "isBot": {
+          "type": "boolean",
+          "description": "Whether entry is a simulation bot."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when entry was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "resultId",
+        "pin",
+        "nim",
+        "name",
+        "className",
+        "score",
+        "correctCount",
+        "answeredCount",
+        "totalQuestions",
+        "maxScore",
+        "submitted",
+        "submittedAt",
+        "answerTimeLeft",
+        "locked",
+        "violationCount",
+        "isBot",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -789,6 +1487,38 @@
     "/liveRooms/{pin}/players/{playerId}": {
       "schema": { "$ref": "#/entities/LivePlayer" },
       "description": "Subcollection of participants, live CBT progress, and finalized exam scores inside an active LiveRoom."
+    },
+    "/hostWorkspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/HostWorkspace" },
+      "description": "Shared multi-device lecturer workspace keyed by deterministic HMAC workspace ID."
+    },
+    "/hostWorkspaces/{workspaceId}/auth/{authDocId}": {
+      "schema": { "$ref": "#/entities/HostWorkspaceAuth" },
+      "description": "Write-only cryptographic secret proof document authorizing cross-device lecturer mutations."
+    },
+    "/hostWorkspaces/{workspaceId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/HostWorkspaceSession" },
+      "description": "Synced CBT exam sessions ensuring identical PINs, labels, durations, and scoring weights across devices."
+    },
+    "/hostWorkspaces/{workspaceId}/packs/{packId}": {
+      "schema": { "$ref": "#/entities/HostWorkspacePack" },
+      "description": "Synced custom and edited quiz packs inside the lecturer workspace."
+    },
+    "/hostWorkspaces/{workspaceId}/packs/{packId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/HostWorkspaceQuestion" },
+      "description": "Synced questions belonging to a lecturer workspace pack."
+    },
+    "/hostWorkspaces/{workspaceId}/students/{nim}": {
+      "schema": { "$ref": "#/entities/HostWorkspaceStudent" },
+      "description": "Synced student roster and lock states inside the lecturer workspace."
+    },
+    "/hostWorkspaces/{workspaceId}/examResults/{resultId}": {
+      "schema": { "$ref": "#/entities/HostExamResult" },
+      "description": "Permanent archived CBT exam summaries and metadata synced across all lecturer devices."
+    },
+    "/hostWorkspaces/{workspaceId}/examResults/{resultId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/HostExamResultEntry" },
+      "description": "Subcollection of per-student archived CBT exam grades and performance metrics."
     }
   }
 }

@@ -11,6 +11,7 @@
   <meta property="og:title" content="Qur'anCBT — Aplikasi CBT Matakuliah Studi Qur'an" />
   <meta property="og:description" content="Aplikasi Computer-Based Test (CBT) Matakuliah Studi Qur'an berbasis web real-time" />
   <meta property="og:type" content="website" />
+  <link rel="icon" type="image/png" href="/assets/aistudio/LOGO-UIN-SUSKA-RIAU_02e93901.png" />
 
   <!-- Tailwind CSS & Gaya CBT (dikompilasi lokal via Vite, tanpa ketergantungan CDN) -->
   <link rel="stylesheet" href="/src/index.css" />
@@ -39,17 +40,23 @@
     <div class="max-w-6xl mx-auto h-full flex items-center justify-between gap-2.5 sm:gap-6">
       <!-- Brand Wordmark Satu Baris -->
       <div class="flex items-center gap-2 sm:gap-2.5 cursor-pointer select-none whitespace-nowrap shrink-0" onclick="handleBrandTap()">
-        <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-teal-700 flex items-center justify-center text-white font-black text-base sm:text-lg shrink-0 arabic-text">
-          ق
-        </div>
+        <img src="/assets/aistudio/LOGO-UIN-SUSKA-RIAU_02e93901.png" alt="Logo UIN Suska Riau"
+          class="w-9 h-9 sm:w-10 sm:h-10 object-contain shrink-0" />
         <span class="font-extrabold text-base sm:text-lg tracking-tight text-slate-900 whitespace-nowrap">
-          Qur'an<span class="text-teal-700">CBT</span>
+          UAS <span class="text-teal-700">Studi Qur'an</span>
         </span>
       </div>
 
       <!-- Info Peran & Aksi Sesi Aktif -->
       <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink">
         <span id="role-badge" class="hidden text-[11px] sm:text-xs font-bold text-slate-600 max-w-[110px] sm:max-w-[260px] truncate whitespace-nowrap"></span>
+
+        <button id="host-results-btn" type="button" onclick="hostOpenExamResults()" title="Riwayat Nilai Ujian Tersimpan di Database"
+          class="hidden min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5">
+          <span>📊</span>
+          <span class="hidden md:inline">Riwayat Nilai</span>
+          <span id="host-results-badge" class="px-1.5 py-0.5 rounded-md bg-teal-700 text-white text-[11px] font-black tabular-nums">0</span>
+        </button>
 
         <button id="host-blocked-btn" type="button" onclick="hostOpenBlockedAccounts()" title="Menu Akun Terblokir & Notifikasi Pelanggaran Minimize"
           class="hidden min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5">
@@ -1286,6 +1293,10 @@
         }
       });
 
+      if (App.hostWorkspaceId && App.hostWorkspaceKey && typeof fb.setHostWorkspaceCredentials === 'function') {
+        fb.setHostWorkspaceCredentials(App.hostWorkspaceId, App.hostWorkspaceKey, App.adminUsername || 'admin');
+      }
+
       try {
         const defaultPacks = JSON.parse(DEFAULT_QUIZ_PACKS_JSON);
         fb.registerDefaultPacks(defaultPacks, (packId, questions, packMeta) => {
@@ -2068,6 +2079,8 @@
       // Sesi Login Dosen / Admin (hanya disimpan di memori JS, diverifikasi server)
       adminToken: null,
       adminUsername: '',
+      hostWorkspaceId: '',
+      hostWorkspaceKey: '',
       loginError: '',
       loginLoading: false,
       firebase: {
@@ -2159,6 +2172,15 @@
       // Notifikasi Pelanggaran Minimize Sesi Host
       hostViolationLog: [],
       hostReturnScreen: 'HOST_LOBBY',
+
+      // Arsip Permanen Riwayat Nilai Ujian (Tersinkron Lintas Perangkat via Cloud Firestore)
+      examResults: {
+        list: [],
+        entriesById: {},
+        selectedId: '',
+        loadingEntries: false,
+        search: ''
+      },
 
       // State Data Mahasiswa (NIM) yang Dikelola Dosen + Impor Excel
       students: {
@@ -2375,6 +2397,9 @@
       const fb = window.QuranCbtFirebase;
       if (fb && App.firebase && App.firebase.connected && typeof fb.saveCustomPackBatch === 'function') {
         fb.saveCustomPackBatch(pack, pack.questions).catch(() => {});
+      }
+      if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.saveWorkspacePackBatch === 'function') {
+        fb.saveWorkspacePackBatch(pack, pack.questions).catch(() => {});
       }
       return pack;
     }
@@ -2732,15 +2757,21 @@
       return { objPoints, isianPoints, objCount, isianCount, totalQ: effectiveTotal, maxScore };
     }
 
+    function roundScore2Client(val) {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 0) return 0;
+      return Math.min(1000000, Math.round(n * 100) / 100);
+    }
+
     function getPlayerDisplayScore(player, room = App.room) {
       if (!player) return 0;
       const rawScore = Number(player.score);
       if (Number.isFinite(rawScore) && (player.submitted || rawScore > 0)) {
-        return Math.max(0, Math.round(rawScore));
+        return roundScore2Client(rawScore);
       }
       const cfg = getRoomScoringConfig(room);
       const totalQ = Math.max(1, cfg.totalQ || 1);
-      return Math.round(((Number(player.correctCount) || 0) / totalQ) * (cfg.maxScore || 100));
+      return roundScore2Client(((Number(player.correctCount) || 0) / totalQ) * (cfg.maxScore || 100));
     }
 
     function getScoreBadgeClasses(scoreVal, maxScore = 100) {
@@ -3086,15 +3117,70 @@
       } catch (e) {}
     }
 
-    function saveAdminSession(token, username) {
+    function applyHostWorkspaceCredentialsToBridge(workspaceId, workspaceKey, username = '') {
+      const wsId = String(workspaceId || '').trim();
+      const wsKey = String(workspaceKey || '').trim();
+      if (!wsId || !wsKey) return false;
+      App.hostWorkspaceId = wsId;
+      App.hostWorkspaceKey = wsKey;
+      const fb = window.QuranCbtFirebase;
+      if (fb && typeof fb.setHostWorkspaceCredentials === 'function') {
+        fb.setHostWorkspaceCredentials(wsId, wsKey, username || App.adminUsername || 'admin');
+        return true;
+      }
+      return false;
+    }
+
+    async function ensureHostWorkspaceCredentialsReady() {
+      const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(3500);
+      if (!fb || typeof fb.setHostWorkspaceCredentials !== 'function') return false;
+
+      if (App.hostWorkspaceId && App.hostWorkspaceKey) {
+        fb.setHostWorkspaceCredentials(App.hostWorkspaceId, App.hostWorkspaceKey, App.adminUsername || 'admin');
+        return true;
+      }
+
+      if (!App.adminToken) return false;
+      try {
+        const res = await fetch('/api/admin/session', {
+          method: 'GET',
+          headers: {
+            'Accept': 'application/json',
+            'Authorization': `Bearer ${App.adminToken}`
+          }
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const data = await res.json().catch(() => null);
+          if (data && data.ok && data.workspaceId && data.workspaceKey) {
+            App.hostWorkspaceId = String(data.workspaceId);
+            App.hostWorkspaceKey = String(data.workspaceKey);
+            saveAdminSession(App.adminToken, App.adminUsername || data.username || 'admin', App.hostWorkspaceId, App.hostWorkspaceKey);
+            fb.setHostWorkspaceCredentials(App.hostWorkspaceId, App.hostWorkspaceKey, App.adminUsername || data.username || 'admin');
+            return true;
+          }
+        }
+      } catch (err) {}
+      return false;
+    }
+
+    function saveAdminSession(token, username, workspaceId = '', workspaceKey = '') {
       if (!token) {
         clearAdminSession();
         return;
+      }
+      const wsId = String(workspaceId || App.hostWorkspaceId || '').trim();
+      const wsKey = String(workspaceKey || App.hostWorkspaceKey || '').trim();
+      if (wsId && wsKey) {
+        App.hostWorkspaceId = wsId;
+        App.hostWorkspaceKey = wsKey;
       }
       setTabRole('HOST');
       writeResilientSession(STORAGE_ADMIN_SESSION_KEY, {
         token: String(token),
         username: String(username || 'admin'),
+        workspaceId: wsId,
+        workspaceKey: wsKey,
         savedAt: Date.now()
       });
     }
@@ -3136,14 +3222,64 @@
         : [];
     }
 
-    function saveHostRoomState() {
+    let hostWorkspaceSessionsSyncTimer = null;
+    let lastWorkspaceSessionsSyncSig = '';
+
+    function computeHostSessionsSyncSignature(sessionsList, activeId = '') {
+      return (Array.isArray(sessionsList) ? sessionsList : [])
+        .map(s => {
+          const r = (s && s.room) || {};
+          return [
+            String(s.id || ''),
+            String(s.label || ''),
+            String(r.pin || ''),
+            String(r.packId || ''),
+            Number(r.timePerQuestion) || 0,
+            Number(r.objPoints) || 0,
+            Number(r.isianPoints) || 0,
+            String(r.phase || 'LOBBY'),
+            Number(r.questionStartTime) || 0
+          ].join('|');
+        })
+        .join(';;') + '##' + String(activeId || '');
+    }
+
+    function pushHostSessionsToCloudWorkspace(serializedSessions, activeSessionId, immediate = false) {
+      const fb = window.QuranCbtFirebase;
+      if (!fb || typeof fb.hasHostWorkspace !== 'function' || !fb.hasHostWorkspace()) return;
+      if (!Array.isArray(serializedSessions) || serializedSessions.length === 0) return;
+
+      const sig = computeHostSessionsSyncSignature(serializedSessions, activeSessionId);
+      if (!immediate && sig === lastWorkspaceSessionsSyncSig) return;
+
+      const doPush = () => {
+        hostWorkspaceSessionsSyncTimer = null;
+        if (App.role !== 'HOST' || !App.adminToken) return;
+        const bridge = window.QuranCbtFirebase;
+        if (!bridge || !bridge.hasHostWorkspace()) return;
+        lastWorkspaceSessionsSyncSig = sig;
+        bridge.saveHostWorkspaceSessions(serializedSessions, activeSessionId).catch(() => {});
+      };
+
+      if (hostWorkspaceSessionsSyncTimer) {
+        clearTimeout(hostWorkspaceSessionsSyncTimer);
+        hostWorkspaceSessionsSyncTimer = null;
+      }
+      if (immediate) {
+        doPush();
+      } else {
+        hostWorkspaceSessionsSyncTimer = setTimeout(doPush, 350);
+      }
+    }
+
+    function saveHostRoomState(options = {}) {
       if (App.role !== 'HOST' || !App.adminToken) return;
       const sessionsList = Array.isArray(App.sessions) && App.sessions.length > 0
         ? App.sessions
         : (App.room && App.room.pin ? [{ id: 'sess_1', label: 'Sesi 1', createdAt: Date.now(), room: App.room }] : []);
       if (sessionsList.length === 0) return;
 
-      const allowedScreens = ['HOST_LOBBY', 'HOST_STUDENTS', 'HOST_BLOCKED', 'HOST_EDITOR', 'HOST_QUESTION', 'HOST_FINAL', 'HOST_NEW_SESSION'];
+      const allowedScreens = ['HOST_LOBBY', 'HOST_STUDENTS', 'HOST_BLOCKED', 'HOST_RESULTS', 'HOST_EDITOR', 'HOST_QUESTION', 'HOST_FINAL', 'HOST_NEW_SESSION'];
       const screen = allowedScreens.includes(App.screen) ? App.screen : 'HOST_LOBBY';
       setTabRole('HOST');
 
@@ -3177,6 +3313,12 @@
         room: activeSess.room,
         savedAt: Date.now()
       });
+
+      if (!options || !options.skipCloudSync) {
+        pushHostSessionsToCloudWorkspace(serializedSessions, activeSess.id, Boolean(options && options.immediateCloud));
+      } else {
+        lastWorkspaceSessionsSyncSig = computeHostSessionsSyncSignature(serializedSessions, activeSess.id);
+      }
     }
 
     function loadHostRoomState() {
@@ -3324,7 +3466,10 @@
 
         App.adminToken = data.token;
         App.adminUsername = data.username || username;
-        saveAdminSession(App.adminToken, App.adminUsername);
+        if (data.workspaceId && data.workspaceKey) {
+          applyHostWorkspaceCredentialsToBridge(data.workspaceId, data.workspaceKey, App.adminUsername);
+        }
+        saveAdminSession(App.adminToken, App.adminUsername, App.hostWorkspaceId, App.hostWorkspaceKey);
         clearTabPlayerSessionOnly();
         App.loginLoading = false;
         App.loginError = '';
@@ -3342,12 +3487,23 @@
       openModal(
         'Logout Dosen / Pengawas?',
         sessCount > 1
-          ? `Sesi login dosen akan diakhiri. Seluruh ${sessCount} sesi ujian yang sudah dibuat (Sesi 1, Sesi 2, dst.) tetap tersimpan dan akan muncul kembali saat Anda login lagi.`
-          : 'Sesi login dosen akan diakhiri. Sesi ujian yang sudah dibuat tetap tersimpan dan akan muncul kembali saat Anda login lagi.',
+          ? `Sesi login dosen akan diakhiri. Seluruh ${sessCount} sesi ujian yang sudah dibuat (Sesi 1, Sesi 2, dst.) tetap tersimpan di cloud dan akan muncul kembali dengan PIN yang sama saat Anda login dari perangkat mana pun.`
+          : 'Sesi login dosen akan diakhiri. Sesi ujian dan PIN yang sudah dibuat tetap tersimpan di cloud dan akan muncul kembali saat Anda login dari perangkat mana pun.',
         () => {
           const oldToken = App.adminToken;
           if (App.role === 'HOST') {
-            saveHostRoomState();
+            if (Array.isArray(App.sessions)) {
+              App.sessions.forEach(s => {
+                if (s && s.room && Array.isArray(s.room.players) && s.room.players.some(p => p && (p.submitted || Number(p.score) > 0))) {
+                  archiveSessionExamResultToCloud(s, { immediate: true });
+                }
+              });
+            }
+            saveHostRoomState({ immediateCloud: true });
+          }
+          if (hostWorkspaceSessionsSyncTimer) {
+            clearTimeout(hostWorkspaceSessionsSyncTimer);
+            hostWorkspaceSessionsSyncTimer = null;
           }
           if (oldToken) {
             fetch('/api/admin/logout', {
@@ -3359,19 +3515,32 @@
           stopConfetti();
           if (window.QuranCbtFirebase) {
             window.QuranCbtFirebase.stopLiveRoomListeners();
+            if (typeof window.QuranCbtFirebase.clearHostWorkspaceCredentials === 'function') {
+              window.QuranCbtFirebase.clearHostWorkspaceCredentials();
+            }
           }
           clearAdminSession();
           App.adminToken = null;
           App.adminUsername = '';
+          App.hostWorkspaceId = '';
+          App.hostWorkspaceKey = '';
+          lastWorkspaceSessionsSyncSig = '';
           App.sessions = [];
           App.activeSessionId = '';
           App.hostViolationLog = [];
           App.hostReturnScreen = 'HOST_LOBBY';
+          App.examResults = {
+            list: [],
+            entriesById: {},
+            selectedId: '',
+            loadingEntries: false,
+            search: ''
+          };
           App.role = null;
           App.screen = 'LANDING';
           hostCloseAiGenerator(true);
           render();
-          showToast('Anda telah logout. Daftar sesi ujian Anda tetap tersimpan.', 'info');
+          showToast('Anda telah logout. Daftar sesi ujian, PIN, dan arsip nilai tetap tersimpan di database.', 'info');
         }
       );
     }
@@ -3541,6 +3710,8 @@
     function updateHostBlockedHeaderBadge() {
       const btn = document.getElementById('host-blocked-btn');
       const badge = document.getElementById('host-blocked-badge');
+      const resultsBtn = document.getElementById('host-results-btn');
+      const resultsBadge = document.getElementById('host-results-badge');
       const globalBanner = document.getElementById('host-global-violation-banner');
 
       if (App.role !== 'HOST' || App.screen === 'LANDING' || App.screen === 'HOST_LOGIN') {
@@ -3548,7 +3719,28 @@
           btn.classList.add('hidden');
           btn.classList.remove('inline-flex');
         }
+        if (resultsBtn) {
+          resultsBtn.classList.add('hidden');
+          resultsBtn.classList.remove('inline-flex');
+        }
         return;
+      }
+
+      const resCount = App.examResults && Array.isArray(App.examResults.list) ? App.examResults.list.length : 0;
+      if (resultsBtn) {
+        resultsBtn.classList.remove('hidden');
+        resultsBtn.classList.add('inline-flex');
+        if (App.screen === 'HOST_RESULTS') {
+          resultsBtn.className = 'inline-flex min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 border border-teal-700 text-white transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5 shadow-xs';
+        } else {
+          resultsBtn.className = 'inline-flex min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5';
+        }
+      }
+      if (resultsBadge) {
+        resultsBadge.textContent = String(resCount);
+        resultsBadge.className = App.screen === 'HOST_RESULTS'
+          ? 'px-1.5 py-0.5 rounded-md bg-white text-teal-800 text-[11px] font-black tabular-nums'
+          : 'px-1.5 py-0.5 rounded-md bg-teal-700 text-white text-[11px] font-black tabular-nums';
       }
 
       const lockedList = getMergedLockedAccounts();
@@ -3655,10 +3847,10 @@
             nim: cpNim,
             className: cp.className || '',
             avatar: cp.avatar || AVATARS[0],
-            score: Number(cp.score) || 0,
-            lastDelta: Number(cp.lastDelta) || 0,
-            lastBasePoints: Number(cp.lastBasePoints) || 0,
-            lastStreakBonus: Number(cp.lastStreakBonus) || 0,
+            score: roundScore2Client(cp.score),
+            lastDelta: roundScore2Client(cp.lastDelta),
+            lastBasePoints: roundScore2Client(cp.lastBasePoints),
+            lastStreakBonus: roundScore2Client(cp.lastStreakBonus),
             streak: Number(cp.streak) || 0,
             correctCount: Number(cp.correctCount) || 0,
             isBot: false,
@@ -3749,12 +3941,12 @@
               existing.submitted = true;
               existing.submittedAt = Number(cp.submittedAt) || Date.now();
               existing.correctCount = Math.max(0, Number(cp.correctCount) || 0);
-              existing.score = Math.max(0, Number(cp.score) || 0);
+              existing.score = roundScore2Client(cp.score);
               existing.answerTimeLeft = Math.max(0, Number(cp.answerTimeLeft) || 0);
               monitorChanged = true;
               newlySubmitted = true;
               SoundFX.join();
-              showToast(`${existing.avatar.emoji} ${existing.name} telah mengumpulkan ujian (${targetSess.label || `PIN ${targetRoom.pin}`}).`, 'success');
+              showToast(`${existing.avatar.emoji} ${existing.name} telah mengumpulkan ujian (${targetSess.label || `PIN ${targetRoom.pin}`}) — Nilai: ${formatScoreNum(existing.score)}.`, 'success');
             }
           }
         }
@@ -3782,8 +3974,11 @@
         ) {
           render();
         }
-        if (newlySubmitted && targetRoom.phase === 'QUESTION') {
-          checkAllSubmittedAutoFinish(targetSess);
+        if (newlySubmitted) {
+          archiveSessionExamResultToCloud(targetSess);
+          if (targetRoom.phase === 'QUESTION') {
+            checkAllSubmittedAutoFinish(targetSess);
+          }
         }
       }
     }
@@ -4101,7 +4296,7 @@
 
       syncRoomToAll({ cloud: true }, newSess);
       bindHostFirestorePlayers(newPin);
-      saveHostRoomState();
+      saveHostRoomState({ immediateCloud: true });
 
       if (mode === 'manual') {
         App.editor.formOpen = true;
@@ -4136,6 +4331,9 @@
         ? `${sess.label} (PIN ${sess.room.pin}) memiliki ${pCount} peserta (${sess.room.phase === 'QUESTION' ? 'ujian sedang berlangsung' : 'di ruang tunggu'}). Menutup sesi ini akan mengeluarkan seluruh peserta pada PIN ${sess.room.pin} tanpa mengganggu sesi lain.`
         : `Tutup ${sess.label} (PIN ${sess.room.pin})? Sesi lain tetap berjalan normal.`;
       openModal(`Tutup ${sess.label}?`, msg, () => {
+        if (sess && sess.room && Array.isArray(sess.room.players) && sess.room.players.some(p => p && (p.submitted || Number(p.score) > 0))) {
+          archiveSessionExamResultToCloud(sess, { immediate: true });
+        }
         if (Array.isArray(sess.botTimeouts)) {
           sess.botTimeouts.forEach(t => clearTimeout(t));
           sess.botTimeouts = [];
@@ -4151,7 +4349,11 @@
           clearInterval(App.timerInterval);
           App.timerInterval = null;
         }
-        saveHostRoomState();
+        saveHostRoomState({ immediateCloud: true });
+        const fbClose = window.QuranCbtFirebase;
+        if (fbClose && typeof fbClose.hasHostWorkspace === 'function' && fbClose.hasHostWorkspace() && typeof fbClose.deleteHostWorkspaceSession === 'function') {
+          fbClose.deleteHostWorkspaceSession(sessionId, App.activeSessionId).catch(() => {});
+        }
         render();
         showToast(`${sess.label} (PIN ${sess.room.pin}) telah ditutup.`, 'info');
       });
@@ -4192,13 +4394,13 @@
       App.activeSessionId = foundSess.id;
       syncAppRoomWithActiveSession();
 
-      const validRestorableScreens = ['HOST_LOBBY', 'HOST_STUDENTS', 'HOST_BLOCKED', 'HOST_EDITOR', 'HOST_QUESTION', 'HOST_FINAL'];
+      const validRestorableScreens = ['HOST_LOBBY', 'HOST_STUDENTS', 'HOST_BLOCKED', 'HOST_RESULTS', 'HOST_EDITOR', 'HOST_QUESTION', 'HOST_FINAL'];
       App.screen = options.preferPhaseScreen
         ? getScreenForSessionPhase(App.room.phase)
         : (savedHost.screen && validRestorableScreens.includes(savedHost.screen)
             ? savedHost.screen
             : getScreenForSessionPhase(App.room.phase));
-      saveHostRoomState();
+      saveHostRoomState({ skipCloudSync: Boolean(options.skipCloudSync), immediateCloud: Boolean(options.immediateCloud) });
       render();
 
       // Sambungkan ulang listener peserta Cloud Firestore & tarik data peserta terbaru untuk semua sesi
@@ -4207,7 +4409,13 @@
         App.sessions.forEach(sess => {
           if (!sess || !sess.room || !sess.room.pin) return;
           bindHostFirestorePlayers(sess.room.pin);
-          if (sess.room.phase === 'LOBBY' || sess.room.phase === 'QUESTION') {
+          if (options.skipRoomRepublish) {
+            sess.cloudStatus = 'synced';
+            if (sess.id === App.activeSessionId) {
+              App.roomCloudStatus = 'synced';
+              updateHostPinStatusBadge();
+            }
+          } else if (sess.room.phase === 'LOBBY' || sess.room.phase === 'QUESTION') {
             syncRoomToAll({ cloud: true }, sess);
           }
           const fb = window.QuranCbtFirebase;
@@ -4247,6 +4455,455 @@
         loadStudentRoster();
       }
       return true;
+    }
+
+    function applyWorkspacePackToLocal(packData, options = {}) {
+      if (!packData || !packData.id) return false;
+      const packId = String(packData.id);
+      if (LEGACY_IGNORED_PACK_IDS.includes(packId)) return false;
+      const incomingQuestions = Array.isArray(packData.questions) ? packData.questions : [];
+      if (!QUIZ_PACKS[packId]) {
+        QUIZ_PACKS[packId] = {
+          id: packId,
+          title: packData.title || packId,
+          subtitle: packData.subtitle || 'Paket Soal CBT Kustom',
+          badge: packData.badge || 'Kustom',
+          themeColor: packData.themeColor || 'teal',
+          isCustom: packId !== 'sq_pack1',
+          questions: incomingQuestions
+        };
+      } else {
+        QUIZ_PACKS[packId].questions = incomingQuestions;
+        if (packData.title) QUIZ_PACKS[packId].title = packData.title;
+        if (packData.subtitle) QUIZ_PACKS[packId].subtitle = packData.subtitle;
+        if (packData.badge) QUIZ_PACKS[packId].badge = packData.badge;
+        if (packData.themeColor) QUIZ_PACKS[packId].themeColor = packData.themeColor;
+      }
+      savePacksToStorage();
+
+      if (App.role === 'HOST' && Array.isArray(App.sessions)) {
+        App.sessions.forEach(sess => {
+          if (sess && sess.room && sess.room.packId === packId && (sess.room.phase === 'LOBBY' || App.screen === 'HOST_EDITOR')) {
+            sess.room.questions = prepareQuestions(packId);
+          }
+        });
+        syncAppRoomWithActiveSession();
+      }
+      if (options.shouldRender && (App.screen === 'HOST_LOBBY' || App.screen === 'HOST_EDITOR' || App.screen === 'HOST_NEW_SESSION')) {
+        render();
+      }
+      return true;
+    }
+
+    function applyWorkspaceStudentsSnapshot(cloudStudents, options = {}) {
+      if (!Array.isArray(cloudStudents)) return;
+      const normalized = cloudStudents
+        .map(s => normalizeStudentRosterItem(s))
+        .filter(s => s && s.nim && s.name)
+        .sort((a, b) => a.nim.localeCompare(b.nim));
+
+      if (!options.replace && normalized.length === 0) return;
+
+      const prevJson = JSON.stringify(App.students.list || []);
+      const nextJson = JSON.stringify(normalized);
+      if (prevJson === nextJson) return;
+
+      App.students.list = normalized;
+      saveStudentsToLocal(App.students.list);
+      normalized.forEach(s => {
+        if (s.locked) {
+          setLocalStudentLock(s.nim, true, {
+            reason: s.lockReason || '',
+            lockedAt: s.lockedAt || Date.now(),
+            pin: s.lockedPin || ''
+          });
+        } else {
+          setLocalStudentLock(s.nim, false);
+        }
+      });
+      updateHostBlockedHeaderBadge();
+      if (options.shouldRender && (App.screen === 'HOST_STUDENTS' || App.screen === 'HOST_BLOCKED' || App.screen === 'HOST_LOBBY')) {
+        render();
+      }
+    }
+
+    function applyRemoteWorkspaceSessions(cloudSessions, activeSessionIdHint = '') {
+      if (App.role !== 'HOST' || !Array.isArray(cloudSessions) || cloudSessions.length === 0) return;
+
+      const currentSig = computeHostSessionsSyncSignature(App.sessions, App.activeSessionId);
+      const nextActiveId = cloudSessions.some(s => s.id === App.activeSessionId)
+        ? App.activeSessionId
+        : (activeSessionIdHint && cloudSessions.some(s => s.id === activeSessionIdHint)
+            ? activeSessionIdHint
+            : cloudSessions[0].id);
+      const incomingSig = computeHostSessionsSyncSignature(cloudSessions, nextActiveId);
+      if (currentSig === incomingSig) return;
+
+      const prevByPin = new Map();
+      (Array.isArray(App.sessions) ? App.sessions : []).forEach(s => {
+        if (s && s.room && s.room.pin) prevByPin.set(String(s.room.pin), s);
+      });
+
+      const prevActivePin = App.room && App.room.pin ? String(App.room.pin) : '';
+      const prevActivePhase = App.room && App.room.phase ? String(App.room.phase) : '';
+
+      const newPinsToBind = [];
+      const rebuiltSessions = cloudSessions.map((s, idx) => {
+        const r = s.room || {};
+        const pin = String(r.pin || '');
+        const existing = prevByPin.get(pin);
+        const packId = QUIZ_PACKS[r.packId] ? r.packId : 'sq_pack1';
+        let computedTimeLeft = Number(r.timeLeft) || Number(r.timePerQuestion) || 3600;
+        if (r.phase === 'QUESTION' && Number(r.questionStartTime) > 0) {
+          const elapsed = Math.floor((Date.now() - Number(r.questionStartTime)) / 1000);
+          computedTimeLeft = Math.max(0, (Number(r.timePerQuestion) || 3600) - elapsed);
+        }
+        if (!existing) {
+          newPinsToBind.push(pin);
+        }
+        const entry = createHostSessionEntry({
+          id: s.id || `sess_${idx + 1}`,
+          label: s.label || `Sesi ${idx + 1}`,
+          packId,
+          timePerQuestion: Number(r.timePerQuestion) || 3600,
+          objPoints: typeof r.objPoints === 'number' ? r.objPoints : undefined,
+          isianPoints: typeof r.isianPoints === 'number' ? r.isianPoints : undefined,
+          pin,
+          phase: r.phase || 'LOBBY',
+          currentQIndex: Number(r.currentQIndex) || 0,
+          players: existing && Array.isArray(existing.room.players) ? existing.room.players : [],
+          questionStartTime: Number(r.questionStartTime) || 0,
+          timeLeft: computedTimeLeft
+        });
+        entry.createdAt = Number(s.createdAt) || (existing ? existing.createdAt : Date.now());
+        if (existing) {
+          entry.cloudStatus = existing.cloudStatus || 'synced';
+          entry.botTimeouts = existing.botTimeouts || [];
+        } else {
+          entry.cloudStatus = 'synced';
+        }
+        return entry;
+      });
+
+      App.sessions = rebuiltSessions;
+      App.activeSessionId = nextActiveId;
+      syncAppRoomWithActiveSession();
+
+      // Jika phase sesi aktif berubah dari perangkat lain (mis. Mulai Ujian / Selesai Ujian), ikuti layarnya
+      if (
+        App.room &&
+        String(App.room.pin) === prevActivePin &&
+        App.room.phase !== prevActivePhase &&
+        (App.screen === 'HOST_LOBBY' || App.screen === 'HOST_QUESTION' || App.screen === 'HOST_FINAL')
+      ) {
+        App.screen = getScreenForSessionPhase(App.room.phase);
+      }
+
+      if (App.sessions.some(s => s.room && s.room.phase === 'QUESTION')) {
+        startHostExamTimer();
+      } else if (App.timerInterval) {
+        clearInterval(App.timerInterval);
+        App.timerInterval = null;
+      }
+
+      saveHostRoomState({ skipCloudSync: true });
+
+      const fb = window.QuranCbtFirebase;
+      newPinsToBind.forEach(pin => {
+        if (!pin) return;
+        bindHostFirestorePlayers(pin);
+        if (fb && typeof fb.hostFetchRoomPlayers === 'function') {
+          fb.hostFetchRoomPlayers(pin, 0)
+            .then(cloudPlayers => {
+              if (Array.isArray(cloudPlayers) && cloudPlayers.length > 0) {
+                applyFirestorePlayersToHost(cloudPlayers, pin);
+              }
+            })
+            .catch(() => {});
+        }
+      });
+
+      if (
+        App.screen === 'HOST_LOBBY' ||
+        App.screen === 'HOST_QUESTION' ||
+        App.screen === 'HOST_FINAL' ||
+        App.screen === 'HOST_EDITOR' ||
+        App.screen === 'HOST_STUDENTS' ||
+        App.screen === 'HOST_BLOCKED'
+      ) {
+        render();
+      }
+    }
+
+    const examResultArchiveTimers = new Map();
+
+    function getSessionExamResultId(sess) {
+      const r = (sess && sess.room) || App.room || {};
+      const pin = String(r.pin || '').trim();
+      const startStamp = Number(r.questionStartTime) || Number(sess && sess.createdAt) || Date.now();
+      return `res_${pin}_${startStamp}`;
+    }
+
+    function buildSessionExamResultPayload(sess) {
+      if (!sess || !sess.room || !/^\d{6}$/.test(String(sess.room.pin || ''))) return null;
+      const r = sess.room;
+      const players = Array.isArray(r.players) ? r.players : [];
+      if (players.length === 0) return null;
+      const hasResultData = players.some(p => p && (p.submitted || Number(p.score) > 0 || Number(p.answeredCount) > 0));
+      if (!hasResultData) return null;
+
+      const scoring = getRoomScoringConfig(r);
+      const pack = QUIZ_PACKS[r.packId];
+      const packTitle = (pack && pack.title) || r.packTitle || 'CBT Studi Qur\'an';
+      const totalQuestions = Math.max(
+        0,
+        Array.isArray(r.questions) && r.questions.length > 0
+          ? r.questions.length
+          : (Number(r.totalQuestions) || scoring.totalQ || 0)
+      );
+      const resultId = getSessionExamResultId(sess);
+      const nowMs = Date.now();
+
+      const entries = players
+        .map(p => ({
+          id: String(p.id || (p.nim ? `nim_${String(p.nim).toLowerCase()}` : `p_${Math.random().toString(36).slice(2, 8)}`)),
+          pin: String(r.pin),
+          nim: normalizeNimClient(p.nim || extractNimFromPlayer(p) || ''),
+          name: String(p.name || 'Mahasiswa').slice(0, 80),
+          className: String(p.className || '').slice(0, 60),
+          score: getPlayerDisplayScore(p, r),
+          correctCount: Math.max(0, Math.floor(Number(p.correctCount) || 0)),
+          answeredCount: Math.max(0, Math.floor(Number(p.answeredCount) || 0)),
+          totalQuestions,
+          maxScore: scoring.maxScore,
+          submitted: Boolean(p.submitted),
+          submittedAt: Math.max(0, Math.floor(Number(p.submittedAt) || 0)),
+          answerTimeLeft: Math.max(0, Math.floor(Number(p.answerTimeLeft) || 0)),
+          locked: Boolean(p.locked && !p.submitted),
+          violationCount: Math.max(0, Math.floor(Number(p.violationCount) || 0)),
+          isBot: Boolean(p.isBot)
+        }))
+        .sort((a, b) => (b.score - a.score) || (b.correctCount - a.correctCount) || a.name.localeCompare(b.name, 'id'));
+
+      const scoreVals = entries.map(e => roundScore2Client(e.score));
+      const participantCount = entries.length;
+      const submittedCount = entries.filter(e => e.submitted).length;
+      const highestScore = scoreVals.length > 0 ? Math.max(...scoreVals) : 0;
+      const averageScore = scoreVals.length > 0
+        ? roundScore2Client(scoreVals.reduce((acc, v) => acc + v, 0) / scoreVals.length)
+        : 0;
+
+      const summary = {
+        id: resultId,
+        sessionId: String(sess.id || `sess_${r.pin}`),
+        sessionLabel: String(sess.label || 'Sesi Ujian').slice(0, 80),
+        pin: String(r.pin),
+        packId: String(r.packId || 'sq_pack1'),
+        packTitle: String(packTitle).slice(0, 160),
+        totalQuestions,
+        durationSec: Math.max(60, Math.min(10800, Math.floor(Number(r.timePerQuestion) || 3600))),
+        objPoints: scoring.objPoints,
+        isianPoints: scoring.isianPoints,
+        maxScore: scoring.maxScore,
+        participantCount,
+        submittedCount,
+        averageScore,
+        highestScore,
+        examStartedAt: Math.max(0, Math.floor(Number(r.questionStartTime) || Number(sess.createdAt) || nowMs)),
+        finishedAt: nowMs
+      };
+
+      return { summary, entries };
+    }
+
+    function upsertLocalExamResultCache(summary, entries) {
+      if (!summary || !summary.id) return;
+      if (!App.examResults) {
+        App.examResults = { list: [], entriesById: {}, selectedId: '', loadingEntries: false, search: '' };
+      }
+      const nextList = Array.isArray(App.examResults.list) ? App.examResults.list.filter(r => r && r.id !== summary.id) : [];
+      nextList.push(summary);
+      nextList.sort((a, b) => (Number(b.finishedAt) || 0) - (Number(a.finishedAt) || 0));
+      App.examResults.list = nextList;
+      if (Array.isArray(entries)) {
+        App.examResults.entriesById[summary.id] = entries;
+      }
+      updateHostBlockedHeaderBadge();
+    }
+
+    function archiveSessionExamResultToCloud(sess, options = {}) {
+      if (App.role !== 'HOST') return;
+      const targetSess = sess || getActiveHostSession();
+      const built = buildSessionExamResultPayload(targetSess);
+      if (!built) return;
+
+      upsertLocalExamResultCache(built.summary, built.entries);
+
+      const resId = built.summary.id;
+      const executeSave = () => {
+        examResultArchiveTimers.delete(resId);
+        const fb = window.QuranCbtFirebase;
+        if (!fb || typeof fb.hasHostWorkspace !== 'function' || !fb.hasHostWorkspace() || typeof fb.saveHostExamResult !== 'function') {
+          return;
+        }
+        const latestBuilt = buildSessionExamResultPayload(targetSess) || built;
+        upsertLocalExamResultCache(latestBuilt.summary, latestBuilt.entries);
+        fb.saveHostExamResult(latestBuilt.summary, latestBuilt.entries).catch(() => {});
+      };
+
+      if (examResultArchiveTimers.has(resId)) {
+        clearTimeout(examResultArchiveTimers.get(resId));
+        examResultArchiveTimers.delete(resId);
+      }
+
+      if (options && options.immediate) {
+        executeSave();
+      } else {
+        examResultArchiveTimers.set(resId, setTimeout(executeSave, 1500));
+      }
+    }
+
+    function applyWorkspaceExamResultsSnapshot(cloudResults, options = {}) {
+      if (!Array.isArray(cloudResults)) return;
+      if (!App.examResults) {
+        App.examResults = { list: [], entriesById: {}, selectedId: '', loadingEntries: false, search: '' };
+      }
+      const prevById = new Map((App.examResults.list || []).map(r => [r.id, r]));
+      const sorted = [...cloudResults].sort((a, b) => (Number(b.finishedAt) || 0) - (Number(a.finishedAt) || 0));
+      App.examResults.list = sorted;
+
+      // Jika arsip yang sedang dibuka diperbarui dari perangkat lain, muat ulang rincian mahasiswanya
+      const selId = App.examResults.selectedId;
+      if (selId) {
+        const nextSel = sorted.find(r => r.id === selId);
+        const prevSel = prevById.get(selId);
+        if (!nextSel) {
+          App.examResults.selectedId = sorted.length > 0 ? sorted[0].id : '';
+        } else if (
+          !App.examResults.entriesById[selId] ||
+          !prevSel ||
+          prevSel.finishedAt !== nextSel.finishedAt ||
+          prevSel.submittedCount !== nextSel.submittedCount ||
+          prevSel.participantCount !== nextSel.participantCount
+        ) {
+          const fb = window.QuranCbtFirebase;
+          if (fb && typeof fb.loadHostExamResultEntries === 'function' && App.screen === 'HOST_RESULTS') {
+            fb.loadHostExamResultEntries(selId)
+              .then(entries => {
+                App.examResults.entriesById[selId] = entries;
+                if (App.screen === 'HOST_RESULTS') render();
+              })
+              .catch(() => {});
+          }
+        }
+      }
+
+      updateHostBlockedHeaderBadge();
+      if (options.shouldRender && (App.screen === 'HOST_RESULTS' || App.screen === 'HOST_LOBBY' || App.screen === 'HOST_FINAL')) {
+        render();
+      }
+    }
+
+    function bindHostWorkspaceLiveSync() {
+      const fb = window.QuranCbtFirebase;
+      if (!fb || typeof fb.hasHostWorkspace !== 'function' || !fb.hasHostWorkspace() || typeof fb.subscribeHostWorkspace !== 'function') {
+        return;
+      }
+      fb.subscribeHostWorkspace({
+        onSessionsChanged: (cloudSessions) => {
+          if (App.role !== 'HOST') return;
+          if (Array.isArray(cloudSessions) && cloudSessions.length > 0) {
+            applyRemoteWorkspaceSessions(cloudSessions);
+          }
+        },
+        onPackUpdated: (packData) => {
+          if (App.role !== 'HOST') return;
+          applyWorkspacePackToLocal(packData, { shouldRender: true });
+        },
+        onPackRemoved: (packId) => {
+          if (App.role !== 'HOST' || !packId || packId === 'sq_pack1') return;
+          if (QUIZ_PACKS[packId]) {
+            delete QUIZ_PACKS[packId];
+            savePacksToStorage();
+            if (App.screen === 'HOST_LOBBY' || App.screen === 'HOST_EDITOR' || App.screen === 'HOST_NEW_SESSION') {
+              render();
+            }
+          }
+        },
+        onStudentsChanged: (cloudStudents) => {
+          if (App.role !== 'HOST') return;
+          applyWorkspaceStudentsSnapshot(cloudStudents, { replace: true, shouldRender: true });
+        },
+        onExamResultsChanged: (cloudResults) => {
+          if (App.role !== 'HOST') return;
+          applyWorkspaceExamResultsSnapshot(cloudResults, { shouldRender: true });
+        }
+      });
+    }
+
+    async function pushLocalCustomContentToWorkspace(options = {}) {
+      const fb = window.QuranCbtFirebase;
+      if (!fb || typeof fb.hasHostWorkspace !== 'function' || !fb.hasHostWorkspace()) return;
+      try {
+        // Dorong paket soal kustom (dan paket bawaan jika sudah dimodifikasi dari default)
+        const defaultPacks = JSON.parse(DEFAULT_QUIZ_PACKS_JSON);
+        const packsToPush = Object.values(QUIZ_PACKS).filter(Boolean).filter(p => {
+          if (p.id !== 'sq_pack1') return true;
+          const defQ = defaultPacks.sq_pack1 ? JSON.stringify(defaultPacks.sq_pack1.questions || []) : '';
+          return JSON.stringify(p.questions || []) !== defQ;
+        });
+        for (const pack of packsToPush) {
+          if (typeof fb.saveWorkspacePackBatch === 'function') {
+            await fb.saveWorkspacePackBatch(pack, Array.isArray(pack.questions) ? pack.questions : []);
+          }
+        }
+        // Dorong daftar mahasiswa lokal jika ada
+        if (options.pushStudents && Array.isArray(App.students.list) && App.students.list.length > 0) {
+          if (typeof fb.bulkUpsertWorkspaceStudents === 'function') {
+            await fb.bulkUpsertWorkspaceStudents(App.students.list);
+          }
+        }
+      } catch (err) {}
+    }
+
+    async function syncHostWorkspaceFromCloudAndSubscribe() {
+      if (!App.adminToken) return;
+      const ready = await ensureHostWorkspaceCredentialsReady();
+      if (!ready) return;
+      const fb = window.QuranCbtFirebase;
+      if (!fb || typeof fb.loadHostWorkspaceSnapshot !== 'function') return;
+
+      try {
+        const snap = await fb.loadHostWorkspaceSnapshot();
+        if (snap && snap.exists) {
+          if (Array.isArray(snap.packs) && snap.packs.length > 0) {
+            snap.packs.forEach(p => applyWorkspacePackToLocal(p, { shouldRender: false }));
+          }
+          if (Array.isArray(snap.students) && snap.students.length > 0) {
+            applyWorkspaceStudentsSnapshot(snap.students, { replace: true, shouldRender: false });
+          } else if (Array.isArray(App.students.list) && App.students.list.length > 0 && typeof fb.bulkUpsertWorkspaceStudents === 'function') {
+            fb.bulkUpsertWorkspaceStudents(App.students.list).catch(() => {});
+          }
+          if (Array.isArray(snap.examResults)) {
+            applyWorkspaceExamResultsSnapshot(snap.examResults, { shouldRender: false });
+          }
+          if (App.role === 'HOST') {
+            if (Array.isArray(snap.sessions) && snap.sessions.length > 0) {
+              applyRemoteWorkspaceSessions(snap.sessions, snap.activeSessionId || '');
+            } else if (Array.isArray(App.sessions) && App.sessions.length > 0) {
+              saveHostRoomState({ immediateCloud: true });
+              await pushLocalCustomContentToWorkspace({ pushStudents: false });
+            }
+          }
+        } else if (App.role === 'HOST' && Array.isArray(App.sessions) && App.sessions.length > 0) {
+          saveHostRoomState({ immediateCloud: true });
+          await pushLocalCustomContentToWorkspace({ pushStudents: true });
+        }
+      } catch (err) {}
+
+      if (App.role === 'HOST') {
+        bindHostWorkspaceLiveSync();
+      }
     }
 
     async function fetchRecoverableHostSessionsFromRemote() {
@@ -4323,23 +4980,73 @@
           startHostExamTimer();
         }
         render();
+        syncHostWorkspaceFromCloudAndSubscribe().catch(() => {});
         return;
       }
 
-      // Pulihkan seluruh sesi ujian yang sebelumnya sudah dibuat (Sesi 1, Sesi 2, dst.) agar tidak hilang saat logout & login ulang
+      // 1. CLOUD-FIRST: Tarik workspace akun dosen dari Cloud Firestore agar PIN, sesi, bank soal & mahasiswa 100% SAMA di semua perangkat!
+      const wsReady = await ensureHostWorkspaceCredentialsReady();
+      const fb = window.QuranCbtFirebase;
+
+      if (!forceNew && wsReady && fb && typeof fb.loadHostWorkspaceSnapshot === 'function') {
+        try {
+          const snap = await fb.loadHostWorkspaceSnapshot();
+          if (snap && snap.exists) {
+            if (Array.isArray(snap.packs) && snap.packs.length > 0) {
+              snap.packs.forEach(p => applyWorkspacePackToLocal(p, { shouldRender: false }));
+            }
+            if (Array.isArray(snap.students) && snap.students.length > 0) {
+              applyWorkspaceStudentsSnapshot(snap.students, { replace: true, shouldRender: false });
+            } else {
+              const localStuds = loadStudentsFromLocal();
+              if (localStuds.length > 0) {
+                App.students.list = localStuds;
+                if (typeof fb.bulkUpsertWorkspaceStudents === 'function') {
+                  fb.bulkUpsertWorkspaceStudents(localStuds).catch(() => {});
+                }
+              }
+            }
+            if (Array.isArray(snap.examResults)) {
+              applyWorkspaceExamResultsSnapshot(snap.examResults, { shouldRender: false });
+            }
+            if (Array.isArray(snap.sessions) && snap.sessions.length > 0) {
+              const cloudSaved = {
+                screen: 'HOST_LOBBY',
+                activeSessionId: snap.activeSessionId || snap.sessions[0].id,
+                sessions: snap.sessions
+              };
+              if (hydrateHostSessionsFromSaved(cloudSaved, { preferPhaseScreen: true, skipCloudSync: true, skipRoomRepublish: true })) {
+                bindHostWorkspaceLiveSync();
+                if (App.sessions.length > 1) {
+                  showToast(`Sinkron lintas perangkat aktif · ${App.sessions.length} sesi (${App.sessions.map(s => s.label).join(', ')}) dimuat dengan PIN yang sama.`, 'info');
+                }
+                return;
+              }
+            }
+          }
+        } catch (wsErr) {
+          console.warn('HostWorkspace cloud-first load warning:', wsErr);
+        }
+      }
+
+      // 2. Fallback: Pulihkan dari penyimpanan lokal atau server/cloud lalu dorong ke HostWorkspace agar perangkat lain mendapat data yang sama
       if (!forceNew) {
         const savedHost = loadHostRoomState();
         if (savedHost && Array.isArray(savedHost.sessions) && savedHost.sessions.length > 0) {
-          if (hydrateHostSessionsFromSaved(savedHost, { preferPhaseScreen: true })) {
+          if (hydrateHostSessionsFromSaved(savedHost, { preferPhaseScreen: true, immediateCloud: true })) {
+            pushLocalCustomContentToWorkspace({ pushStudents: true }).catch(() => {});
+            bindHostWorkspaceLiveSync();
             if (App.sessions.length > 1) {
-              showToast(`Berhasil memulihkan ${App.sessions.length} sesi ujian tersimpan (${App.sessions.map(s => s.label).join(', ')}).`, 'info');
+              showToast(`Berhasil memulihkan & menyinkronkan ${App.sessions.length} sesi ujian (${App.sessions.map(s => s.label).join(', ')}).`, 'info');
             }
             return;
           }
         }
         const remoteSaved = await fetchRecoverableHostSessionsFromRemote();
         if (remoteSaved && Array.isArray(remoteSaved.sessions) && remoteSaved.sessions.length > 0) {
-          if (hydrateHostSessionsFromSaved(remoteSaved, { preferPhaseScreen: true })) {
+          if (hydrateHostSessionsFromSaved(remoteSaved, { preferPhaseScreen: true, immediateCloud: true })) {
+            pushLocalCustomContentToWorkspace({ pushStudents: true }).catch(() => {});
+            bindHostWorkspaceLiveSync();
             if (App.sessions.length > 1) {
               showToast(`Berhasil memulihkan ${App.sessions.length} sesi ujian dari server/cloud.`, 'info');
             }
@@ -4364,12 +5071,15 @@
       App.screen = 'HOST_LOBBY';
 
       syncRoomToAll({ cloud: true }, firstSess);
+      saveHostRoomState({ immediateCloud: true });
       bindHostFirestorePlayers(firstSess.room.pin);
       if (App.firebase && App.firebase.connected && App.firebase.user) {
         attachCloudStudentsAndAutoPush();
       } else {
         loadStudentRoster();
       }
+      pushLocalCustomContentToWorkspace({ pushStudents: true }).catch(() => {});
+      bindHostWorkspaceLiveSync();
       render();
     }
 
@@ -5154,6 +5864,13 @@
         }
       }
 
+      if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.upsertWorkspaceStudent === 'function') {
+        try {
+          const wsSaved = await fb.upsertWorkspaceStudent(mergedRec);
+          if (wsSaved) savedToCloud = true;
+        } catch (e) {}
+      }
+
       const wasEdit = isModalEdit || Boolean(prevRec);
       const savedScrollY = window.scrollY;
       if (isModalEdit) {
@@ -5171,10 +5888,10 @@
         showToast(`Tersimpan lokal, namun gagal ke Firebase: ${cloudErrMsg}`, 'error');
       } else if (savedToCloud) {
         SoundFX.correct();
-        showToast(wasEdit ? `Data mahasiswa NIM ${nim} diperbarui di Firebase.` : `Mahasiswa ${name} (${nim}) tersimpan permanen di database Firebase.`, 'success');
+        showToast(wasEdit ? `Data mahasiswa NIM ${nim} diperbarui & tersinkron lintas perangkat.` : `Mahasiswa ${name} (${nim}) tersimpan & tersinkron lintas perangkat.`, 'success');
       } else {
         SoundFX.click();
-        showToast(`Mahasiswa ${name} (${nim}) tersimpan lokal. Klik "Hubungkan Google & Simpan ke Firebase" agar tersimpan di database cloud.`, 'warn');
+        showToast(`Mahasiswa ${name} (${nim}) tersimpan lokal.`, 'warn');
       }
       render();
       if (isModalEdit) {
@@ -5203,6 +5920,9 @@
           const fb = window.QuranCbtFirebase;
           if (fb && App.firebase && App.firebase.connected) {
             fb.deleteStudentInCloud(nim).catch(() => {});
+          }
+          if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.deleteWorkspaceStudent === 'function') {
+            fb.deleteWorkspaceStudent(nim).catch(() => {});
           }
 
           if (App.students.editingNim === nim) {
@@ -5238,6 +5958,9 @@
           const fb = window.QuranCbtFirebase;
           if (fb && App.firebase && App.firebase.connected) {
             fb.clearAllStudentsInCloud().catch(() => {});
+          }
+          if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.clearAllWorkspaceStudents === 'function') {
+            fb.clearAllWorkspaceStudents().catch(() => {});
           }
 
           showToast('Seluruh data mahasiswa telah dikosongkan.', 'info');
@@ -5333,6 +6056,219 @@
       render();
     }
 
+    function formatExamArchiveDate(ts) {
+      const n = Number(ts) || 0;
+      if (!n) return '-';
+      try {
+        return new Date(n).toLocaleString('id-ID', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+      } catch (e) {
+        return '-';
+      }
+    }
+
+    function hostOpenExamResults() {
+      SoundFX.click();
+      if (App.screen && App.screen.startsWith('HOST_') && App.screen !== 'HOST_RESULTS' && App.screen !== 'HOST_LOGIN') {
+        App.hostReturnScreen = App.screen;
+      }
+      if (Array.isArray(App.sessions)) {
+        App.sessions.forEach(s => {
+          if (s && s.room && Array.isArray(s.room.players) && s.room.players.some(p => p && (p.submitted || Number(p.score) > 0))) {
+            archiveSessionExamResultToCloud(s, { immediate: true });
+          }
+        });
+      }
+      App.screen = 'HOST_RESULTS';
+      const list = App.examResults && Array.isArray(App.examResults.list) ? App.examResults.list : [];
+      if (list.length > 0) {
+        const validSel = list.some(r => r.id === App.examResults.selectedId);
+        const targetId = validSel ? App.examResults.selectedId : list[0].id;
+        hostSelectExamResult(targetId, { silent: true });
+      } else {
+        render();
+        const fb = window.QuranCbtFirebase;
+        if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.loadHostWorkspaceSnapshot === 'function') {
+          fb.loadHostWorkspaceSnapshot()
+            .then(snap => {
+              if (snap && Array.isArray(snap.examResults) && snap.examResults.length > 0) {
+                applyWorkspaceExamResultsSnapshot(snap.examResults, { shouldRender: false });
+                if (App.screen === 'HOST_RESULTS') {
+                  hostSelectExamResult(snap.examResults[0].id, { silent: true });
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    }
+
+    function hostCloseExamResults() {
+      SoundFX.click();
+      const fallback = App.room.phase === 'QUESTION'
+        ? 'HOST_QUESTION'
+        : App.room.phase === 'FINAL'
+          ? 'HOST_FINAL'
+          : 'HOST_LOBBY';
+      const target = App.hostReturnScreen && App.hostReturnScreen !== 'HOST_RESULTS' && App.hostReturnScreen !== 'HOST_LOGIN'
+        ? App.hostReturnScreen
+        : fallback;
+      App.screen = target;
+      render();
+    }
+
+    async function hostSelectExamResult(resultId, options = {}) {
+      if (!options.silent) SoundFX.click();
+      if (!App.examResults) {
+        App.examResults = { list: [], entriesById: {}, selectedId: '', loadingEntries: false, search: '' };
+      }
+      App.examResults.selectedId = String(resultId || '');
+      const hasCached = Array.isArray(App.examResults.entriesById[App.examResults.selectedId]);
+      if (!App.examResults.selectedId) {
+        render();
+        return;
+      }
+      if (!hasCached || options.forceReload) {
+        App.examResults.loadingEntries = true;
+        render();
+        const fb = window.QuranCbtFirebase;
+        if (fb && typeof fb.loadHostExamResultEntries === 'function') {
+          try {
+            const entries = await fb.loadHostExamResultEntries(App.examResults.selectedId);
+            App.examResults.entriesById[App.examResults.selectedId] = entries;
+          } catch (err) {}
+        }
+        App.examResults.loadingEntries = false;
+      }
+      if (App.screen === 'HOST_RESULTS') {
+        render();
+      }
+    }
+
+    function hostSetExamResultsSearch(queryText) {
+      if (!App.examResults) return;
+      App.examResults.search = String(queryText || '');
+      const tbody = document.getElementById('host-results-table-body');
+      const countEl = document.getElementById('host-results-filtered-count');
+      if (tbody) {
+        const selected = (App.examResults.list || []).find(r => r.id === App.examResults.selectedId);
+        const entries = selected && Array.isArray(App.examResults.entriesById[selected.id])
+          ? App.examResults.entriesById[selected.id]
+          : [];
+        const rendered = renderHostExamResultTableRowsHTML(selected, entries, App.examResults.search);
+        tbody.innerHTML = rendered.rowsHtml;
+        if (countEl) countEl.textContent = rendered.countLabel;
+      }
+    }
+
+    function hostSaveCurrentSessionResultNow() {
+      const sess = getActiveHostSession();
+      const built = buildSessionExamResultPayload(sess);
+      if (!built) {
+        showToast('Belum ada peserta yang mengerjakan atau mengumpulkan pada sesi aktif.', 'warn');
+        return;
+      }
+      SoundFX.click();
+      archiveSessionExamResultToCloud(sess, { immediate: true });
+      App.examResults.selectedId = built.summary.id;
+      showToast(`Snapshot nilai ${built.summary.sessionLabel} (PIN ${built.summary.pin}) disimpan ke database!`, 'success');
+      if (App.screen === 'HOST_RESULTS') render();
+    }
+
+    async function hostCopyExamResultReport(resultId) {
+      const summary = (App.examResults && App.examResults.list || []).find(r => r.id === resultId);
+      if (!summary) return;
+      let entries = App.examResults.entriesById[resultId];
+      if (!Array.isArray(entries) && window.QuranCbtFirebase && typeof window.QuranCbtFirebase.loadHostExamResultEntries === 'function') {
+        entries = await window.QuranCbtFirebase.loadHostExamResultEntries(resultId).catch(() => []);
+        App.examResults.entriesById[resultId] = entries;
+      }
+      const list = Array.isArray(entries) ? entries : [];
+      const totalQ = Math.max(1, Number(summary.totalQuestions) || 1);
+      let text = `REKAP ARSIP NILAI CBT STUDI QUR'AN — ${summary.packTitle}\nSesi: ${summary.sessionLabel} · PIN: ${summary.pin}\nWaktu: ${formatExamArchiveDate(summary.finishedAt)}\nBobot Nilai: Objektif ×${formatScoreNum(summary.objPoints)} | Isian ×${formatScoreNum(summary.isianPoints)} (Skor Maks: ${formatScoreNum(summary.maxScore)})\n====================================\n`;
+      list.forEach((e, idx) => {
+        const nimInfo = e.nim ? ` [${e.nim}${e.className ? ` / ${e.className}` : ''}]` : '';
+        text += `${idx + 1}. ${e.name}${nimInfo} — Nilai CBT: ${formatScoreNum(e.score)}/${formatScoreNum(summary.maxScore)} (Benar ${e.correctCount || 0}/${totalQ}, Terjawab ${e.answeredCount || 0}/${totalQ})${e.submitted ? '' : ' [Belum Kumpul]'}\n`;
+      });
+      copyTextToClipboard(text, 'Rekap arsip nilai CBT');
+    }
+
+    async function hostDownloadExamResultCsv(resultId) {
+      const summary = (App.examResults && App.examResults.list || []).find(r => r.id === resultId);
+      if (!summary) return;
+      let entries = App.examResults.entriesById[resultId];
+      if (!Array.isArray(entries) && window.QuranCbtFirebase && typeof window.QuranCbtFirebase.loadHostExamResultEntries === 'function') {
+        entries = await window.QuranCbtFirebase.loadHostExamResultEntries(resultId).catch(() => []);
+        App.examResults.entriesById[resultId] = entries;
+      }
+      const list = Array.isArray(entries) ? entries : [];
+      const totalQ = Math.max(1, Number(summary.totalQuestions) || 1);
+      const csvEscape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+      const rows = [
+        ['Peringkat', 'NIM', 'Nama Mahasiswa', 'Kelas / Prodi', 'Terjawab', 'Benar', 'Total Soal', `Nilai CBT (Maks ${formatScoreNum(summary.maxScore)})`, 'Bobot Objektif', 'Bobot Isian', 'Status', 'PIN', 'Sesi']
+      ];
+      list.forEach((e, idx) => {
+        rows.push([
+          idx + 1,
+          e.nim || '-',
+          e.name,
+          e.className || '-',
+          Math.min(totalQ, Math.max(0, Number(e.answeredCount) || 0)),
+          Number(e.correctCount) || 0,
+          totalQ,
+          roundScore2Client(e.score),
+          summary.objPoints,
+          summary.isianPoints,
+          e.submitted ? 'Selesai' : (e.locked ? 'Terkunci' : 'Belum Kumpul'),
+          summary.pin,
+          summary.sessionLabel
+        ]);
+      });
+      const csvContent = '\uFEFF' + rows.map(r => r.map(csvEscape).join(',')).join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeLabel = String(summary.sessionLabel || 'sesi').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28);
+      a.download = `arsip_nilai_${safeLabel}_${summary.pin}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Arsip nilai CBT (.csv) berhasil diunduh!', 'success');
+    }
+
+    function hostDeleteExamResultArchive(resultId) {
+      const summary = (App.examResults && App.examResults.list || []).find(r => r.id === resultId);
+      if (!summary) return;
+      openModal(
+        'Hapus Arsip Nilai Ujian?',
+        `Arsip nilai "${summary.sessionLabel}" (PIN ${summary.pin}, ${summary.participantCount} peserta) akan dihapus permanen dari database di semua perangkat. Lanjutkan?`,
+        async () => {
+          const fb = window.QuranCbtFirebase;
+          if (fb && typeof fb.deleteHostExamResult === 'function') {
+            await fb.deleteHostExamResult(resultId).catch(() => false);
+          }
+          App.examResults.list = (App.examResults.list || []).filter(r => r.id !== resultId);
+          delete App.examResults.entriesById[resultId];
+          if (App.examResults.selectedId === resultId) {
+            App.examResults.selectedId = App.examResults.list.length > 0 ? App.examResults.list[0].id : '';
+            if (App.examResults.selectedId) {
+              hostSelectExamResult(App.examResults.selectedId, { silent: true });
+            }
+          }
+          updateHostBlockedHeaderBadge();
+          render();
+          showToast(`Arsip nilai "${summary.sessionLabel}" telah dihapus dari database.`, 'info');
+        }
+      );
+    }
+
     function hostManualUnlockByNim(e) {
       if (e) e.preventDefault();
       const input = document.getElementById('host-manual-unlock-nim');
@@ -5372,6 +6308,10 @@
           violationCount: 0
         };
         saveStudentsToLocal(App.students.list);
+        const fbWs = window.QuranCbtFirebase;
+        if (fbWs && typeof fbWs.hasHostWorkspace === 'function' && fbWs.hasHostWorkspace() && typeof fbWs.upsertWorkspaceStudent === 'function') {
+          fbWs.upsertWorkspaceStudent(App.students.list[sIdx]).catch(() => {});
+        }
       }
 
       // Reset violationCount pada seluruh sesi ruang ujian aktif
@@ -5473,6 +6413,11 @@
             return s;
           });
           saveStudentsToLocal(App.students.list);
+          const fbWsAll = window.QuranCbtFirebase;
+          if (affectedNims.length > 0 && fbWsAll && typeof fbWsAll.hasHostWorkspace === 'function' && fbWsAll.hasHostWorkspace() && typeof fbWsAll.bulkUpsertWorkspaceStudents === 'function') {
+            const affectedRecords = App.students.list.filter(s => affectedNims.includes(normalizeNimClient(s.nim)));
+            if (affectedRecords.length > 0) fbWsAll.bulkUpsertWorkspaceStudents(affectedRecords).catch(() => {});
+          }
 
           const allSessions = Array.isArray(App.sessions) && App.sessions.length > 0
             ? App.sessions
@@ -5545,6 +6490,10 @@
           lockedPin: effectivePin || App.students.list[idx].lockedPin || ''
         };
         saveStudentsToLocal(App.students.list);
+        const fbWsLock = window.QuranCbtFirebase;
+        if (fbWsLock && typeof fbWsLock.hasHostWorkspace === 'function' && fbWsLock.hasHostWorkspace() && typeof fbWsLock.upsertWorkspaceStudent === 'function') {
+          fbWsLock.upsertWorkspaceStudent(App.students.list[idx]).catch(() => {});
+        }
       }
       setLocalStudentLock(nim, true, { reason: safeReason, lockedAt: now, pin: effectivePin });
 
@@ -5740,6 +6689,10 @@
                 lockedPin: ''
               };
               saveStudentsToLocal(App.students.list);
+              const fbWsUnlock = window.QuranCbtFirebase;
+              if (fbWsUnlock && typeof fbWsUnlock.hasHostWorkspace === 'function' && fbWsUnlock.hasHostWorkspace() && typeof fbWsUnlock.upsertWorkspaceStudent === 'function') {
+                fbWsUnlock.upsertWorkspaceStudent(App.students.list[sIdx]).catch(() => {});
+              }
             }
           }
 
@@ -5895,6 +6848,10 @@
           }
 
           saveStudentsToLocal(App.students.list);
+          const fbWsUnlockAll = window.QuranCbtFirebase;
+          if (fbWsUnlockAll && typeof fbWsUnlockAll.hasHostWorkspace === 'function' && fbWsUnlockAll.hasHostWorkspace() && typeof fbWsUnlockAll.bulkUpsertWorkspaceStudents === 'function') {
+            fbWsUnlockAll.bulkUpsertWorkspaceStudents(App.students.list).catch(() => {});
+          }
           allSessions.forEach(sess => {
             if (sess && sess.room && sess.room.pin) {
               broadcastEvent('ROOM_SYNC', sess.room);
@@ -6012,6 +6969,13 @@
               : (cloudErr && cloudErr.message ? cloudErr.message : 'Gagal menyimpan data mahasiswa ke Firebase.');
             App.students.cloudError = cloudError;
           }
+        }
+
+        if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.bulkUpsertWorkspaceStudents === 'function') {
+          try {
+            const wsBulkOk = await fb.bulkUpsertWorkspaceStudents(App.students.list);
+            if (wsBulkOk) savedToCloud = true;
+          } catch (e) {}
         }
 
         App.students.lastImportReport = {
@@ -6269,6 +7233,11 @@
       App.podiumCeremony.completed = false;
       clearPodiumCeremonyTimers();
 
+      // Arsipkan hasil ujian sebelumnya secara permanen sebelum mereset nilai peserta
+      if (targetRoom.players.some(p => p && (p.submitted || Number(p.score) > 0))) {
+        archiveSessionExamResultToCloud(sess, { immediate: true });
+      }
+
       targetRoom.players.forEach(p => {
         p.score = 0;
         p.lastDelta = 0;
@@ -6426,7 +7395,7 @@
             const isActiveViewed = !sess || sess.id === App.activeSessionId;
             bot.answeredCount = step;
             if (isFinalStep) {
-              const nilai = Math.round(botObjCorrect * roomScoring.objPoints + botIsianCorrect * roomScoring.isianPoints);
+              const nilai = roundScore2Client(botObjCorrect * roomScoring.objPoints + botIsianCorrect * roomScoring.isianPoints);
               bot.correctCount = botCorrect;
               bot.score = nilai;
               bot.answerTimeLeft = targetRoom.timeLeft;
@@ -6435,6 +7404,7 @@
               if (window.QuranCbtFirebase && window.QuranCbtFirebase.isLiveHostReady() && targetRoom.pin) {
                 window.QuranCbtFirebase.hostScorePlayer(targetRoom.pin, bot, totalQ - 1).catch(() => {});
               }
+              archiveSessionExamResultToCloud(sess);
               broadcastEvent('ROOM_SYNC', targetRoom);
               if (isActiveViewed && App.screen === 'HOST_QUESTION') {
                 updateHostMonitorUI();
@@ -6476,14 +7446,15 @@
       player.correctCount = Math.max(0, Math.min(totalQ, Math.floor(Number(payload.correctCount) || 0)));
       const incomingScore = Number(payload.score);
       player.score = Number.isFinite(incomingScore) && incomingScore >= 0
-        ? Math.max(0, Math.min(1000000, Math.round(incomingScore)))
-        : Math.round((player.correctCount / totalQ) * (roomScoring.maxScore || 100));
+        ? roundScore2Client(incomingScore)
+        : roundScore2Client((player.correctCount / totalQ) * (roomScoring.maxScore || 100));
       player.answerTimeLeft = Math.max(0, Math.floor(Number(payload.answerTimeLeft) || targetRoom.timeLeft));
       player.submitted = true;
       player.submittedAt = Number(payload.submittedAt) || Date.now();
 
       SoundFX.join();
-      showToast(`${player.avatar.emoji} ${player.name} telah mengumpulkan ujian${sess ? ` (${sess.label})` : ''} — Nilai: ${player.score}.`, 'success');
+      showToast(`${player.avatar.emoji} ${player.name} telah mengumpulkan ujian${sess ? ` (${sess.label})` : ''} — Nilai: ${formatScoreNum(player.score)}.`, 'success');
+      archiveSessionExamResultToCloud(sess);
       broadcastEvent('ROOM_SYNC', targetRoom);
 
       if (isActiveViewed) {
@@ -6539,6 +7510,7 @@
       if (window.QuranCbtFirebase && window.QuranCbtFirebase.isLiveHostReady() && targetRoom.pin) {
         window.QuranCbtFirebase.hostSyncAllPlayerScores(targetRoom.pin, targetRoom.players).catch(() => {});
       }
+      archiveSessionExamResultToCloud(sess, { immediate: true });
       hostShowFinalPodium(sess);
     }
 
@@ -6554,6 +7526,7 @@
         }
       }
       targetRoom.phase = 'FINAL';
+      archiveSessionExamResultToCloud(sess, { immediate: true });
       if (isActiveViewed) {
         App.podiumCeremony.startedKey = '';
         App.podiumCeremony.completed = true;
@@ -6647,6 +7620,10 @@
           if (fb && App.firebase && App.firebase.connected && typeof fb.deleteCustomPack === 'function') {
             fb.deleteCustomPack(packId).catch(() => {});
           }
+          if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.deleteWorkspacePack === 'function') {
+            fb.deleteWorkspacePack(packId).catch(() => {});
+          }
+          saveHostRoomState({ immediateCloud: true });
           render();
           showToast(`Paket "${pack.title}" berhasil dihapus.`, 'info');
         }
@@ -6851,15 +7828,21 @@
       render();
 
       const fb = window.QuranCbtFirebase;
+      let syncedWorkspace = false;
+      if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.saveWorkspacePackBatch === 'function') {
+        try {
+          syncedWorkspace = await fb.saveWorkspacePackBatch(targetPack, targetPack.questions);
+        } catch (err) {}
+      }
       if (fb && App.firebase && App.firebase.connected && typeof fb.saveCustomPackBatch === 'function') {
         try {
           await fb.saveCustomPackBatch(targetPack, targetPack.questions);
-          showToast(`Berhasil! ${savedCount} soal AI disimpan ke "${savedTitle}" & disinkronkan ke Firebase.`, 'success');
+          showToast(`Berhasil! ${savedCount} soal AI disimpan ke "${savedTitle}" & disinkronkan ke cloud.`, 'success');
         } catch (err) {
-          showToast(`${savedCount} soal AI disimpan ke "${savedTitle}" (lokal). Klik Sinkronkan jika ingin simpan ke Firebase.`, 'warn');
+          showToast(syncedWorkspace ? `Berhasil! ${savedCount} soal AI disimpan ke "${savedTitle}" & tersinkron lintas perangkat.` : `${savedCount} soal AI disimpan ke "${savedTitle}" (lokal).`, syncedWorkspace ? 'success' : 'warn');
         }
       } else {
-        showToast(`Berhasil! ${savedCount} soal AI ditambahkan ke "${savedTitle}".`, 'success');
+        showToast(syncedWorkspace ? `Berhasil! ${savedCount} soal AI ditambahkan ke "${savedTitle}" & tersinkron lintas perangkat.` : `Berhasil! ${savedCount} soal AI ditambahkan ke "${savedTitle}".`, 'success');
       }
     }
 
@@ -7446,15 +8429,21 @@
       render();
 
       const fb = window.QuranCbtFirebase;
+      let wsImported = false;
+      if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.saveWorkspacePackBatch === 'function') {
+        try {
+          wsImported = await fb.saveWorkspacePackBatch(pack, pack.questions);
+        } catch (err) {}
+      }
       if (fb && App.firebase && App.firebase.connected) {
         try {
           await fb.resetPackToDefault(pack, pack.questions);
-          showToast(`Berhasil mengimpor & menyinkronkan ${sanitized.length} soal Studi Qur'an ke Firebase!`, 'success');
+          showToast(`Berhasil mengimpor & menyinkronkan ${sanitized.length} soal Studi Qur'an ke cloud!`, 'success');
         } catch (err) {
-          showToast(`${sanitized.length} soal diimpor lokal, namun gagal sinkron ke Firebase.`, 'warn');
+          showToast(wsImported ? `Berhasil mengimpor ${sanitized.length} soal & tersinkron lintas perangkat!` : `${sanitized.length} soal diimpor lokal, namun gagal sinkron ke Firebase.`, wsImported ? 'success' : 'warn');
         }
       } else {
-        showToast(`Berhasil mengimpor ${sanitized.length} soal Studi Qur'an ke ${pack.title}!`, 'success');
+        showToast(wsImported ? `Berhasil mengimpor ${sanitized.length} soal ke ${pack.title} & tersinkron lintas perangkat!` : `Berhasil mengimpor ${sanitized.length} soal Studi Qur'an ke ${pack.title}!`, 'success');
       }
     }
 
@@ -7570,6 +8559,9 @@
         };
       }
 
+      if (!newQ.id) {
+        newQ.id = `${pack.id}_q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      }
       const targetIndex = isEditing ? App.editor.editingIndex : pack.questions.length;
       if (isEditing) {
         pack.questions[targetIndex] = newQ;
@@ -7589,17 +8581,23 @@
       window.scrollTo({ top: savedScrollY, behavior: 'auto' });
 
       const fb = window.QuranCbtFirebase;
+      let wsSaved = false;
+      if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.saveWorkspaceQuestion === 'function') {
+        try {
+          wsSaved = await fb.saveWorkspaceQuestion(pack, newQ, targetIndex, pack.questions.length);
+        } catch (err) {}
+      }
       if (fb && App.firebase && App.firebase.connected) {
         try {
           const savedId = await fb.saveQuestion(pack, newQ, targetIndex, pack.questions.length);
           newQ.id = savedId;
           savePacksToStorage();
-          showToast(isEditing ? `Soal #${targetIndex + 1} diperbarui di Firebase!` : 'Soal baru tersimpan ke Firebase!', 'success');
+          showToast(isEditing ? `Soal #${targetIndex + 1} diperbarui & tersinkron lintas perangkat!` : 'Soal baru tersimpan & tersinkron lintas perangkat!', 'success');
         } catch (err) {
-          showToast('Tersimpan lokal, namun gagal sinkron ke Firebase.', 'error');
+          showToast(wsSaved ? (isEditing ? `Soal #${targetIndex + 1} diperbarui lintas perangkat!` : 'Soal baru tersimpan lintas perangkat!') : 'Tersimpan lokal, namun gagal sinkron ke Firebase.', wsSaved ? 'success' : 'error');
         }
       } else {
-        showToast(isEditing ? `Soal #${targetIndex + 1} diperbarui (lokal). Hubungkan Firebase agar tersimpan di cloud.` : 'Soal baru ditambahkan (lokal). Hubungkan Firebase agar tersimpan di cloud.', 'success');
+        showToast(wsSaved ? (isEditing ? `Soal #${targetIndex + 1} diperbarui & tersinkron lintas perangkat!` : 'Soal baru tersimpan & tersinkron lintas perangkat!') : (isEditing ? `Soal #${targetIndex + 1} diperbarui (lokal).` : 'Soal baru ditambahkan (lokal).'), 'success');
       }
     }
 
@@ -7623,10 +8621,17 @@
           render();
 
           const fb = window.QuranCbtFirebase;
+          if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace()) {
+            if (targetQuestion.id && typeof fb.deleteWorkspaceQuestion === 'function') {
+              fb.deleteWorkspaceQuestion(pack, targetQuestion.id, pack.questions.length).catch(() => {});
+            } else if (typeof fb.saveWorkspacePackBatch === 'function') {
+              fb.saveWorkspacePackBatch(pack, pack.questions).catch(() => {});
+            }
+          }
           if (fb && App.firebase && App.firebase.connected && targetQuestion.id) {
             try {
               await fb.deleteQuestion(pack, targetQuestion.id, pack.questions.length);
-              showToast('Soal berhasil dihapus dari Firebase.', 'info');
+              showToast('Soal berhasil dihapus & disinkronkan.', 'info');
             } catch (err) {
               showToast('Soal dihapus lokal, namun gagal menghapus dari Firebase.', 'error');
             }
@@ -7657,15 +8662,18 @@
             render();
 
             const fb = window.QuranCbtFirebase;
+            if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.saveWorkspacePackBatch === 'function') {
+              fb.saveWorkspacePackBatch(QUIZ_PACKS[packId], QUIZ_PACKS[packId].questions).catch(() => {});
+            }
             if (fb && App.firebase && App.firebase.connected) {
               try {
                 await fb.resetPackToDefault(QUIZ_PACKS[packId], QUIZ_PACKS[packId].questions);
-                showToast(`Bank soal bawaan (${defaultPack.questions.length} soal) berhasil dipulihkan & disinkronkan ke Firebase!`, 'success');
+                showToast(`Bank soal bawaan (${defaultPack.questions.length} soal) berhasil dipulihkan & disinkronkan ke cloud!`, 'success');
               } catch (err) {
                 showToast('Soal bawaan dipulihkan lokal, namun gagal menyinkronkan ke Firebase.', 'error');
               }
             } else {
-              showToast(`Bank soal bawaan (${defaultPack.questions.length} soal) berhasil dipulihkan.`, 'success');
+              showToast(`Bank soal bawaan (${defaultPack.questions.length} soal) berhasil dipulihkan & disinkronkan.`, 'success');
             }
           } catch (e) {}
         }
@@ -7690,15 +8698,18 @@
               render();
 
               const fb = window.QuranCbtFirebase;
+              if (fb && typeof fb.hasHostWorkspace === 'function' && fb.hasHostWorkspace() && typeof fb.saveWorkspacePackBatch === 'function') {
+                fb.saveWorkspacePackBatch(QUIZ_PACKS[packId], []).catch(() => {});
+              }
               if (fb && App.firebase && App.firebase.connected) {
                 try {
                   await fb.resetPackToDefault(QUIZ_PACKS[packId], []);
-                  showToast('Seluruh soal pada paket ini berhasil dikosongkan di Firebase!', 'success');
+                  showToast('Seluruh soal pada paket ini berhasil dikosongkan di cloud!', 'success');
                 } catch (err) {
                   showToast('Paket dikosongkan lokal, namun gagal menyinkronkan ke Firebase.', 'error');
                 }
               } else {
-                showToast('Seluruh soal pada paket ini berhasil dikosongkan.', 'success');
+                showToast('Seluruh soal pada paket ini berhasil dikosongkan & disinkronkan.', 'success');
               }
             }
           } catch (e) {}
@@ -9071,9 +10082,9 @@
         }
       });
 
-      const exactPoints = Math.round((objCorrect * scoring.objPoints + isianCorrect * scoring.isianPoints) * 100) / 100;
-      const nilai = Math.max(0, Math.min(1000000, Math.round(exactPoints)));
-      const maxScore = Math.round((objTotal * scoring.objPoints + isianTotal * scoring.isianPoints) * 100) / 100 || scoring.maxScore || 100;
+      const exactPoints = roundScore2Client(objCorrect * scoring.objPoints + isianCorrect * scoring.isianPoints);
+      const nilai = exactPoints;
+      const maxScore = roundScore2Client(objTotal * scoring.objPoints + isianTotal * scoring.isianPoints) || scoring.maxScore || 100;
       const remainingSec = Math.max(0, Math.floor(Number(App.room.timeLeft) || 0));
       const submittedAt = Date.now();
 
@@ -9130,8 +10141,8 @@
         SoundFX.correct();
         showToast(
           isAuto
-            ? `Waktu ujian habis! Jawaban Anda otomatis dikumpulkan (Nilai CBT: ${nilai}/${formatScoreNum(maxScore)}).`
-            : `Ujian CBT berhasil dikumpulkan! Nilai Anda: ${nilai}/${formatScoreNum(maxScore)}.`,
+            ? `Waktu ujian habis! Jawaban Anda otomatis dikumpulkan (Nilai CBT: ${formatScoreNum(nilai)}/${formatScoreNum(maxScore)}).`
+            : `Ujian CBT berhasil dikumpulkan! Nilai Anda: ${formatScoreNum(nilai)}/${formatScoreNum(maxScore)}.`,
           isAuto ? 'warn' : 'success'
         );
         render();
@@ -9755,7 +10766,7 @@
       const packTitle = (QUIZ_PACKS[App.room.packId] && QUIZ_PACKS[App.room.packId].title) || App.room.packTitle || 'CBT Studi Qur\'an';
       const submittedTotal = sorted.filter(p => p.submitted).length;
       const avgNilai = sorted.length > 0
-        ? Math.round(sorted.reduce((sum, p) => sum + getPlayerDisplayScore(p, App.room), 0) / sorted.length)
+        ? roundScore2Client(sorted.reduce((sum, p) => sum + getPlayerDisplayScore(p, App.room), 0) / sorted.length)
         : 0;
       const topNilai = sorted.length > 0
         ? getPlayerDisplayScore(sorted[0], App.room)
@@ -9764,7 +10775,7 @@
       const myPlayer = myIdx >= 0 ? sorted[myIdx] : null;
       const myNilai = myPlayer
         ? getPlayerDisplayScore(myPlayer, App.room)
-        : (App.me.submittedStats ? App.me.submittedStats.nilai : 0);
+        : (App.me.submittedStats ? roundScore2Client(App.me.submittedStats.nilai) : 0);
       const myCorrect = myPlayer
         ? (myPlayer.correctCount || 0)
         : (App.me.submittedStats ? App.me.submittedStats.correctCount : 0);
@@ -9798,6 +10809,9 @@
                   📋 Salin Rekap
                 </button>
                 ${isHostView ? `
+                  <button type="button" onclick="hostOpenExamResults()" class="px-4 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs sm:text-sm font-extrabold transition">
+                    📊 Riwayat Nilai (${App.examResults ? App.examResults.list.length : 0})
+                  </button>
                   <button type="button" onclick="hostOpenNewSessionModal()" class="px-4 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs sm:text-sm font-extrabold transition">
                     ➕ Tambah Sesi Baru
                   </button>
@@ -9823,11 +10837,11 @@
               </div>
               <div>
                 <p class="text-xs font-semibold text-slate-500">Rata-Rata Nilai</p>
-                <p class="text-2xl font-black text-teal-800 mt-0.5">${avgNilai}</p>
+                <p class="text-2xl font-black text-teal-800 mt-0.5">${formatScoreNum(avgNilai)}</p>
               </div>
               <div>
                 <p class="text-xs font-semibold text-slate-500">Nilai Tertinggi</p>
-                <p class="text-2xl font-black text-amber-600 mt-0.5">${topNilai}</p>
+                <p class="text-2xl font-black text-amber-600 mt-0.5">${formatScoreNum(topNilai)}</p>
               </div>
             </div>
           </div>
@@ -9840,7 +10854,7 @@
               <div class="space-y-1">
                 <p class="text-xs font-extrabold uppercase tracking-wider text-teal-700">Hasil Pribadi Anda</p>
                 <h3 class="text-xl sm:text-2xl font-black text-slate-900">
-                  Nilai CBT: <span class="text-teal-700 tabular-nums">${myNilai}</span> / ${formatScoreNum(scoring.maxScore)}
+                  Nilai CBT: <span class="text-teal-700 tabular-nums">${formatScoreNum(myNilai)}</span> / ${formatScoreNum(scoring.maxScore)}
                 </h3>
                 <p class="text-xs sm:text-sm text-slate-600 tabular-nums">
                   Benar <strong>${myCorrect}</strong> dari <strong>${totalQ}</strong> soal${myIdx >= 0 ? ` · Peringkat #${myIdx + 1} dari ${sorted.length}` : ''}
@@ -9867,7 +10881,7 @@
               <h3 class="text-lg sm:text-xl font-black text-slate-900">
                 Daftar Nilai Peserta (${sorted.length})
               </h3>
-              <p class="text-xs text-slate-500">Diurutkan berdasarkan Nilai CBT (Objektif ×${formatScoreNum(scoring.objPoints)} · Isian ×${formatScoreNum(scoring.isianPoints)} · Maks ${formatScoreNum(scoring.maxScore)}), jumlah benar, dan kecepatan pengumpulan.</p>
+              <p class="text-xs text-slate-500">Diurutkan berdasarkan Nilai CBT (Objektif ×${formatScoreNum(scoring.objPoints)} · Isian ×${formatScoreNum(scoring.isianPoints)} · Maks ${formatScoreNum(scoring.maxScore)}), jumlah benar, dan kecepatan pengumpulan. Tersimpan otomatis ke database.</p>
             </div>
 
             <div class="overflow-x-auto -mx-2 px-2">
@@ -9904,7 +10918,7 @@
                         <td class="py-3 px-2 sm:px-3 text-center font-bold text-slate-800 whitespace-nowrap">${p.correctCount || 0}/${totalQ}</td>
                         <td class="py-3 px-2 sm:px-3 text-center">
                           <span class="inline-block min-w-[44px] px-2.5 py-1 rounded-lg text-xs font-black ${getScoreBadgeClasses(acc, scoring.maxScore)}">
-                            ${acc}
+                            ${formatScoreNum(acc)}
                           </span>
                         </td>
                         <td class="py-3 px-2 sm:px-3 text-right whitespace-nowrap">
@@ -10153,7 +11167,7 @@
         const nilai = getPlayerDisplayScore(p, App.room);
         const ans = Math.min(totalQ, Math.max(0, Number(p.answeredCount) || 0));
         const nimInfo = p.nim ? ` [${p.nim}${p.className ? ` / ${p.className}` : ''}]` : '';
-        text += `${idx + 1}. ${p.name}${nimInfo} — Nilai CBT: ${nilai}/${formatScoreNum(scoring.maxScore)} (Benar ${p.correctCount || 0}/${totalQ}, Terjawab ${ans}/${totalQ})\n`;
+        text += `${idx + 1}. ${p.name}${nimInfo} — Nilai CBT: ${formatScoreNum(nilai)}/${formatScoreNum(scoring.maxScore)} (Benar ${p.correctCount || 0}/${totalQ}, Terjawab ${ans}/${totalQ})\n`;
       });
       copyTextToClipboard(text, 'Rekap nilai CBT');
     }
@@ -10271,6 +11285,9 @@
         case 'HOST_BLOCKED':
           root.innerHTML = renderHostBlockedAccounts();
           break;
+        case 'HOST_RESULTS':
+          root.innerHTML = renderHostResults();
+          break;
         case 'HOST_QUESTION':
           root.innerHTML = renderHostQuestion();
           break;
@@ -10313,18 +11330,13 @@
       return `
         <div class="w-full max-w-md mx-auto my-auto space-y-7 animate-pop">
           <!-- Judul Aplikasi -->
-          <div class="text-center space-y-2.5">
-            <div onclick="handleBrandTap()" class="w-14 h-14 rounded-2xl bg-teal-700 text-white flex items-center justify-center text-3xl font-black mx-auto shadow-sm cursor-pointer select-none arabic-text">
-              ق
-            </div>
-            <div class="space-y-1">
-              <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
-                Qur'an<span class="text-teal-700">CBT</span>
-              </h1>
-              <p class="text-sm font-medium text-slate-500">
-                Ujian CBT Matakuliah Studi Qur'an
-              </p>
-            </div>
+          <div class="text-center space-y-3">
+            <img src="/assets/aistudio/LOGO-UIN-SUSKA-RIAU_02e93901.png" alt="Logo UIN Suska Riau"
+              onclick="handleBrandTap()"
+              class="w-24 h-24 sm:w-28 sm:h-28 object-contain mx-auto cursor-pointer select-none" />
+            <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
+              UAS <span class="text-teal-700">Studi Qur'an</span>
+            </h1>
           </div>
 
           <!-- Menu Login Terpadu -->
@@ -10821,8 +11833,12 @@
                 `;
               })()}
 
-              <!-- Tombol Kelola Bank Soal, Buat Soal AI, Data Mahasiswa & Menu Akun Terblokir -->
+              <!-- Tombol Kelola Bank Soal, Buat Soal AI, Data Mahasiswa, Riwayat Nilai & Menu Akun Terblokir -->
               <div class="space-y-2">
+                <button onclick="hostOpenExamResults()" class="w-full py-3 px-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 font-extrabold text-xs sm:text-sm transition flex items-center justify-between gap-2">
+                  <span>📊 Riwayat Nilai Ujian (Database)</span>
+                  <span class="px-2 py-0.5 rounded-lg bg-emerald-700 text-white text-[11px] font-black tabular-nums">${App.examResults ? App.examResults.list.length : 0}</span>
+                </button>
                 <button onclick="hostOpenStudents()" class="w-full py-3 px-4 rounded-2xl bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-900 font-extrabold text-xs sm:text-sm transition flex items-center justify-between gap-2">
                   <span>👥 Data Mahasiswa (NIM &amp; Excel)</span>
                   <span class="px-2 py-0.5 rounded-lg bg-teal-700 text-white text-[11px] font-black tabular-nums">${App.students.list.length}</span>
@@ -11357,6 +12373,255 @@
       `;
     }
 
+    /* ---------- LAYAR HOST 1E: ARSIP RIWAYAT NILAI UJIAN (TERSINKRON DATABASE CLOUD) ---------- */
+    function renderHostExamResultTableRowsHTML(summary, entries, searchRaw) {
+      const list = Array.isArray(entries) ? entries : [];
+      const q = String(searchRaw || '').trim().toLowerCase();
+      const filtered = q
+        ? list.filter(e =>
+            String(e.name || '').toLowerCase().includes(q) ||
+            String(e.nim || '').toLowerCase().includes(q) ||
+            String(e.className || '').toLowerCase().includes(q)
+          )
+        : list;
+      const totalQ = Math.max(1, Number(summary && summary.totalQuestions) || 1);
+      const maxScore = Number(summary && summary.maxScore) || 100;
+
+      if (filtered.length === 0) {
+        return {
+          countLabel: `0 dari ${list.length} peserta`,
+          rowsHtml: `
+            <tr>
+              <td colspan="6" class="py-10 text-center text-xs sm:text-sm text-slate-500">
+                ${list.length === 0 ? 'Belum ada rincian peserta pada arsip ini.' : `Tidak ada peserta yang cocok dengan "${escapeHtml(searchRaw)}".`}
+              </td>
+            </tr>
+          `
+        };
+      }
+
+      const rowsHtml = filtered.map((e, idx) => {
+        const rankIdx = list.indexOf(e);
+        const displayRank = rankIdx >= 0 ? rankIdx : idx;
+        const rankBadge = displayRank === 0 ? '🥇 1' : displayRank === 1 ? '🥈 2' : displayRank === 2 ? '🥉 3' : `#${displayRank + 1}`;
+        const scoreVal = roundScore2Client(e.score);
+        const ans = Math.min(totalQ, Math.max(0, Number(e.answeredCount) || 0));
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="py-3 px-2 sm:px-3 font-black whitespace-nowrap ${displayRank < 3 ? 'text-sm text-amber-600' : 'text-slate-500'}">${rankBadge}</td>
+            <td class="py-3 px-2 sm:px-3">
+              <div class="min-w-0">
+                <p class="font-bold text-slate-900 truncate max-w-[170px] sm:max-w-none">${escapeHtml(e.name)}${e.isBot ? ' <span class="ml-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-bold">Simulasi</span>' : ''}</p>
+                ${e.nim || e.className ? `<p class="text-[11px] font-mono text-slate-500 truncate">${e.nim ? `NIM ${escapeHtml(e.nim)}` : ''}${e.nim && e.className ? ' · ' : ''}${e.className ? escapeHtml(e.className) : ''}</p>` : ''}
+              </div>
+            </td>
+            <td class="py-3 px-2 sm:px-3 text-center font-semibold text-slate-600 whitespace-nowrap">${ans}/${totalQ}</td>
+            <td class="py-3 px-2 sm:px-3 text-center font-bold text-slate-800 whitespace-nowrap">${Number(e.correctCount) || 0}/${totalQ}</td>
+            <td class="py-3 px-2 sm:px-3 text-center whitespace-nowrap">
+              <span class="inline-block min-w-[46px] px-2.5 py-1 rounded-lg text-xs font-black ${getScoreBadgeClasses(scoreVal, maxScore)}">
+                ${formatScoreNum(scoreVal)}
+              </span>
+            </td>
+            <td class="py-3 px-2 sm:px-3 text-right whitespace-nowrap">
+              ${e.submitted
+                ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">Selesai</span>'
+                : e.locked
+                  ? '<span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold">Terkunci</span>'
+                  : '<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold">Belum Kumpul</span>'}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      return {
+        countLabel: q ? `${filtered.length} dari ${list.length} peserta` : `${list.length} peserta`,
+        rowsHtml
+      };
+    }
+
+    function renderHostResults() {
+      const list = App.examResults && Array.isArray(App.examResults.list) ? App.examResults.list : [];
+      const selected = list.find(r => r.id === App.examResults.selectedId) || list[0] || null;
+      if (selected && App.examResults.selectedId !== selected.id) {
+        App.examResults.selectedId = selected.id;
+      }
+      const entries = selected && Array.isArray(App.examResults.entriesById[selected.id])
+        ? App.examResults.entriesById[selected.id]
+        : [];
+      const searchVal = (App.examResults && App.examResults.search) || '';
+      const loadingEntries = Boolean(App.examResults && App.examResults.loadingEntries);
+      const activeSess = getActiveHostSession();
+      const canSnapshotActive = Boolean(
+        activeSess && activeSess.room && Array.isArray(activeSess.room.players) &&
+        activeSess.room.players.some(p => p && (p.submitted || Number(p.score) > 0 || Number(p.answeredCount) > 0))
+      );
+      const tableRendered = selected
+        ? renderHostExamResultTableRowsHTML(selected, entries, searchVal)
+        : { countLabel: '0 peserta', rowsHtml: '' };
+
+      return `
+        <div class="w-full max-w-6xl mx-auto space-y-6 animate-pop pb-12">
+          ${renderHostSessionBarHTML()}
+
+          <!-- Header Arsip Riwayat Nilai -->
+          <div class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <button type="button" onclick="hostCloseExamResults()" class="text-teal-700 hover:text-teal-900 font-bold transition">
+                  ← Kembali ke Dashboard Ujian
+                </button>
+                <span aria-hidden="true">·</span>
+                <span class="tabular-nums">${list.length} Arsip Tersimpan di Database</span>
+              </div>
+              <h2 class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                Riwayat Nilai Ujian
+              </h2>
+              <p class="text-xs sm:text-sm text-slate-500">
+                Seluruh nilai ujian mahasiswa tersimpan otomatis di database dan tersinkron di semua perangkat akun dosen Anda.
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              ${canSnapshotActive ? `
+                <button type="button" onclick="hostSaveCurrentSessionResultNow()" class="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-extrabold transition shadow-xs">
+                  💾 Simpan Nilai Sesi Aktif
+                </button>
+              ` : ''}
+              <button type="button" onclick="hostCloseExamResults()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs sm:text-sm font-bold transition">
+                Tutup
+              </button>
+            </div>
+          </div>
+
+          ${list.length === 0 ? `
+            <div class="bg-white border border-slate-200/90 rounded-3xl p-8 sm:p-12 text-center space-y-3 shadow-sm">
+              <div class="w-14 h-14 rounded-2xl bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center text-2xl mx-auto">📊</div>
+              <h3 class="text-lg font-extrabold text-slate-900">Belum Ada Arsip Nilai Ujian</h3>
+              <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+                Setiap kali mahasiswa mengumpulkan jawaban atau Anda mengakhiri sesi ujian, seluruh nilai otomatis disimpan di sini dan dapat diakses dari perangkat mana pun.
+              </p>
+            </div>
+          ` : `
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <!-- Daftar Sesi Tersimpan -->
+              <div class="lg:col-span-4 bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+                <div class="flex items-center justify-between gap-2 px-1">
+                  <h3 class="text-sm font-extrabold text-slate-900">Daftar Sesi Tersimpan</h3>
+                  <span class="text-[11px] font-bold text-slate-500 tabular-nums">${list.length} arsip</span>
+                </div>
+                <div class="space-y-2 max-h-[540px] overflow-y-auto pr-0.5">
+                  ${list.map(r => {
+                    const isActive = selected && selected.id === r.id;
+                    return `
+                      <button type="button" onclick="hostSelectExamResult('${escapeHtml(r.id)}')"
+                        class="w-full text-left p-3.5 rounded-2xl border transition space-y-1.5 ${isActive ? 'bg-teal-50/90 border-teal-600 shadow-xs' : 'bg-slate-50/70 hover:bg-slate-100 border-slate-200/80'}">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="font-extrabold text-xs sm:text-sm text-slate-900 truncate">${escapeHtml(r.sessionLabel || 'Sesi Ujian')}</span>
+                          <span class="px-2 py-0.5 rounded-md text-[10px] font-black tabular-nums shrink-0 ${isActive ? 'bg-teal-700 text-white' : 'bg-slate-200 text-slate-700'}">PIN ${escapeHtml(r.pin)}</span>
+                        </div>
+                        <p class="text-[11px] font-semibold text-slate-600 truncate">${escapeHtml(r.packTitle || "CBT Studi Qur'an")}</p>
+                        <div class="flex items-center justify-between gap-2 text-[11px] text-slate-500 pt-1 border-t border-slate-200/70 tabular-nums">
+                          <span>${formatExamArchiveDate(r.finishedAt)}</span>
+                          <span class="font-bold text-teal-800">${r.submittedCount}/${r.participantCount} · Avg ${formatScoreNum(r.averageScore)}</span>
+                        </div>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- Detail Tabel Nilai Sesi Terpilih -->
+              <div class="lg:col-span-8 bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
+                ${selected ? `
+                  <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div class="space-y-1 min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="px-2.5 py-0.5 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-extrabold">
+                          ${escapeHtml(selected.sessionLabel)} · PIN ${escapeHtml(selected.pin)}
+                        </span>
+                        <span class="text-[11px] font-semibold text-slate-500 tabular-nums">${formatExamArchiveDate(selected.finishedAt)}</span>
+                      </div>
+                      <h3 class="text-lg sm:text-xl font-black text-slate-900 truncate">${escapeHtml(selected.packTitle)}</h3>
+                      <p class="text-xs text-slate-500 tabular-nums">
+                        ${selected.totalQuestions} Soal · Durasi ${formatDurationLabel(selected.durationSec)} · Bobot Objektif ×${formatScoreNum(selected.objPoints)} · Isian ×${formatScoreNum(selected.isianPoints)} (Maks ${formatScoreNum(selected.maxScore)})
+                      </p>
+                    </div>
+                    <div class="flex flex-wrap gap-2 shrink-0">
+                      <button type="button" onclick="hostDownloadExamResultCsv('${escapeHtml(selected.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow-xs">
+                        📥 Unduh CSV
+                      </button>
+                      <button type="button" onclick="hostCopyExamResultReport('${escapeHtml(selected.id)}')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition">
+                        📋 Salin Rekap
+                      </button>
+                      <button type="button" onclick="hostSelectExamResult('${escapeHtml(selected.id)}', { forceReload: true })" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition" title="Muat Ulang dari Database">
+                        🔄
+                      </button>
+                      <button type="button" onclick="hostDeleteExamResultArchive('${escapeHtml(selected.id)}')" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold transition" title="Hapus Arsip Ini">
+                        🗑️
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Ringkasan Statistik Arsip -->
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-slate-200/80 tabular-nums">
+                    <div class="rounded-2xl bg-slate-50 border border-slate-200/80 px-3.5 py-2.5">
+                      <p class="text-[11px] font-semibold text-slate-500">Total Peserta</p>
+                      <p class="text-xl font-black text-slate-900 mt-0.5">${selected.participantCount}</p>
+                    </div>
+                    <div class="rounded-2xl bg-emerald-50/70 border border-emerald-200/80 px-3.5 py-2.5">
+                      <p class="text-[11px] font-semibold text-emerald-700">Selesai Kumpul</p>
+                      <p class="text-xl font-black text-emerald-800 mt-0.5">${selected.submittedCount}/${selected.participantCount}</p>
+                    </div>
+                    <div class="rounded-2xl bg-teal-50/70 border border-teal-200/80 px-3.5 py-2.5">
+                      <p class="text-[11px] font-semibold text-teal-700">Rata-Rata Nilai</p>
+                      <p class="text-xl font-black text-teal-900 mt-0.5">${formatScoreNum(selected.averageScore)}</p>
+                    </div>
+                    <div class="rounded-2xl bg-amber-50/70 border border-amber-200/80 px-3.5 py-2.5">
+                      <p class="text-[11px] font-semibold text-amber-700">Nilai Tertinggi</p>
+                      <p class="text-xl font-black text-amber-700 mt-0.5">${formatScoreNum(selected.highestScore)}</p>
+                    </div>
+                  </div>
+
+                  <!-- Filter Pencarian NIM / Nama -->
+                  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <input type="text" value="${escapeHtml(searchVal)}"
+                      oninput="hostSetExamResultsSearch(this.value)"
+                      placeholder="Cari nama mahasiswa, NIM, atau kelas..."
+                      class="w-full sm:max-w-sm px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 text-xs sm:text-sm font-medium focus:outline-none focus:border-teal-600" />
+                    <span id="host-results-filtered-count" class="text-xs font-bold text-slate-500 tabular-nums">${tableRendered.countLabel}</span>
+                  </div>
+
+                  <!-- Tabel Nilai Peserta -->
+                  ${loadingEntries ? `
+                    <div class="py-12 text-center text-xs sm:text-sm font-semibold text-slate-500">
+                      Memuat rincian nilai peserta dari database...
+                    </div>
+                  ` : `
+                    <div class="overflow-x-auto -mx-2 px-2">
+                      <table class="w-full text-left border-collapse">
+                        <thead>
+                          <tr class="border-b border-slate-200 text-[11px] sm:text-xs uppercase tracking-wider text-slate-500">
+                            <th class="py-2.5 px-2 sm:px-3">Rank</th>
+                            <th class="py-2.5 px-2 sm:px-3">Mahasiswa / NIM</th>
+                            <th class="py-2.5 px-2 sm:px-3 text-center">Terjawab</th>
+                            <th class="py-2.5 px-2 sm:px-3 text-center">Benar</th>
+                            <th class="py-2.5 px-2 sm:px-3 text-center">Nilai CBT</th>
+                            <th class="py-2.5 px-2 sm:px-3 text-right">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody id="host-results-table-body" class="divide-y divide-slate-100 text-xs sm:text-sm tabular-nums">
+                          ${tableRendered.rowsHtml}
+                        </tbody>
+                      </table>
+                    </div>
+                  `}
+                ` : ''}
+              </div>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
     /* ---------- LAYAR HOST 1D: MENU AKUN TERBLOKIR & NOTIFIKASI PELANGGARAN MINIMIZE ---------- */
     function renderHostBlockedAccounts() {
       const lockedList = getMergedLockedAccounts();
@@ -11844,7 +13109,7 @@
                     🔓 Reset Akun
                   </button>`
                 : p.submitted
-                  ? `<span class="inline-block min-w-[44px] text-center px-2.5 py-1 rounded-lg font-black text-xs ${getScoreBadgeClasses(nilai, scoring.maxScore)}">${nilai}</span>`
+                  ? `<span class="inline-block min-w-[44px] text-center px-2.5 py-1 rounded-lg font-black text-xs ${getScoreBadgeClasses(nilai, scoring.maxScore)}">${formatScoreNum(nilai)}</span>`
                   : '<span class="text-xs font-bold text-slate-400">—</span>'}
             </td>
           </tr>
@@ -12364,7 +13629,7 @@
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-slate-200/80 tabular-nums">
                 <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5">
                   <p class="text-[11px] font-bold text-emerald-700">Nilai CBT</p>
-                  <p class="text-3xl font-black text-emerald-800 mt-0.5">${stats.nilai}<span class="text-sm font-bold text-emerald-700/75">/${formatScoreNum(maxScoreVal)}</span></p>
+                  <p class="text-3xl font-black text-emerald-800 mt-0.5">${formatScoreNum(stats.nilai)}<span class="text-sm font-bold text-emerald-700/75">/${formatScoreNum(maxScoreVal)}</span></p>
                 </div>
                 <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
                   <p class="text-[11px] font-bold text-slate-500">Benar</p>
@@ -13284,9 +14549,12 @@
 
       App.adminToken = savedAdmin.token;
       App.adminUsername = savedAdmin.username || 'admin';
+      if (savedAdmin.workspaceId && savedAdmin.workspaceKey) {
+        applyHostWorkspaceCredentialsToBridge(savedAdmin.workspaceId, savedAdmin.workspaceKey, App.adminUsername);
+      }
       setTabRole('HOST');
 
-      // Validasi sesi token di latar belakang — hanya logout jika server mengembalikan 401 JSON valid
+      // Validasi sesi token di latar belakang & tarik kredensial workspace + sinkronisasi lintas perangkat
       fetch('/api/admin/session', {
         method: 'GET',
         headers: {
@@ -13298,24 +14566,40 @@
         if (res.status === 401 && ct.includes('application/json')) {
           const data = await res.json().catch(() => null);
           if (data && data.ok === false) {
-            if (App.role === 'HOST') saveHostRoomState();
+            if (App.role === 'HOST') saveHostRoomState({ skipCloudSync: true });
             clearAdminSession();
+            if (window.QuranCbtFirebase && typeof window.QuranCbtFirebase.clearHostWorkspaceCredentials === 'function') {
+              window.QuranCbtFirebase.clearHostWorkspaceCredentials();
+            }
             App.adminToken = null;
             App.adminUsername = '';
+            App.hostWorkspaceId = '';
+            App.hostWorkspaceKey = '';
             App.sessions = [];
             App.activeSessionId = '';
             App.role = null;
             App.screen = 'LANDING';
             App.landingTab = 'host';
             render();
-            showToast('Sesi login Dosen telah berakhir. Silakan login kembali (daftar sesi ujian Anda tetap tersimpan).', 'info');
+            showToast('Sesi login Dosen telah berakhir. Silakan login kembali (daftar sesi ujian & PIN tetap tersimpan di cloud).', 'info');
+          }
+        } else if (res.ok && ct.includes('application/json')) {
+          const data = await res.json().catch(() => null);
+          if (data && data.ok && data.workspaceId && data.workspaceKey) {
+            applyHostWorkspaceCredentialsToBridge(data.workspaceId, data.workspaceKey, App.adminUsername);
+            saveAdminSession(App.adminToken, App.adminUsername, data.workspaceId, data.workspaceKey);
+            syncHostWorkspaceFromCloudAndSubscribe().catch(() => {});
           }
         }
-      }).catch(() => {});
+      }).catch(() => {
+        if (App.hostWorkspaceId && App.hostWorkspaceKey) {
+          syncHostWorkspaceFromCloudAndSubscribe().catch(() => {});
+        }
+      });
 
       const savedHost = loadHostRoomState();
       if (savedHost && Array.isArray(savedHost.sessions) && savedHost.sessions.length > 0) {
-        return hydrateHostSessionsFromSaved(savedHost, { preferPhaseScreen: false });
+        return hydrateHostSessionsFromSaved(savedHost, { preferPhaseScreen: false, skipCloudSync: true });
       }
 
       // Dosen sudah login tapi belum membuka ruang -> tetap di tab Dosen (terautentikasi)

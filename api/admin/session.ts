@@ -1,4 +1,9 @@
-import { extractBearerToken, sendApiJson, verifySessionToken } from '../_auth.js';
+import {
+  deriveHostWorkspaceCredentials,
+  extractBearerToken,
+  sendApiJson,
+  verifySessionToken,
+} from '../_auth.js';
 
 export default function handler(req: any, res: any) {
   if (req.method !== 'GET') {
@@ -13,5 +18,6 @@ export default function handler(req: any, res: any) {
     return;
   }
 
-  sendApiJson(res, 200, { ok: true, username: session.username });
+  const { workspaceId, workspaceKey } = deriveHostWorkspaceCredentials(session.username);
+  sendApiJson(res, 200, { ok: true, username: session.username, workspaceId, workspaceKey });
 }

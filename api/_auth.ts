@@ -58,6 +58,28 @@ export function createSessionToken(username: string): string {
   return `${encoded}.${sig}`;
 }
 
+export function deriveHostWorkspaceCredentials(username: string): {
+  workspaceId: string;
+  workspaceKey: string;
+} {
+  const cleanUser = String(username || DEFAULT_ADMIN_USERNAME).trim().toLowerCase() || DEFAULT_ADMIN_USERNAME;
+  const secret = getSessionSecret();
+  const idDigest = crypto
+    .createHmac('sha256', secret)
+    .update(`host_workspace_id:v1:${cleanUser}`)
+    .digest('hex')
+    .slice(0, 24);
+  const keyDigest = crypto
+    .createHmac('sha256', secret)
+    .update(`host_workspace_key:v1:${cleanUser}`)
+    .digest('hex')
+    .slice(0, 48);
+  return {
+    workspaceId: `ws_${idDigest}`,
+    workspaceKey: keyDigest,
+  };
+}
+
 export function verifySessionToken(
   token: string | null | undefined
 ): { username: string; expiresAt: number } | null {
