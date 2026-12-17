@@ -707,6 +707,15 @@ class QuranCbtFirebaseBridge {
   }
 
   private persistHostSecrets(): void {
+    // Pertahankan hingga 12 secret PIN terbaru agar Dosen tetap dapat membuka blokir mahasiswa meski ruang baru ditutup
+    const entries = Array.from(this.liveRoomHostSecrets.entries());
+    const trimmed = entries.slice(-12);
+    if (trimmed.length !== entries.length) {
+      this.liveRoomHostSecrets.clear();
+      for (const [k, v] of trimmed) {
+        this.liveRoomHostSecrets.set(k, v);
+      }
+    }
     const out: Record<string, { hostUid: string; hostKey: string }> = {};
     this.liveRoomHostSecrets.forEach((val, key) => {
       out[key] = val;
@@ -1356,7 +1365,7 @@ class QuranCbtFirebaseBridge {
           }
         }
         this.activeLiveRoomCreatedPins.delete(pin);
-        this.liveRoomHostSecrets.delete(pin);
+        // Pertahankan secret di liveRoomHostSecrets agar Dosen tetap bisa membuka blokir students/{nim} pada PIN ini
         this.persistHostSecrets();
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, roomPath);
@@ -1392,6 +1401,23 @@ class QuranCbtFirebaseBridge {
       }
     );
     this.liveUnsubs.push(unsub);
+  }
+
+  async hostFetchRoomPlayers(pin: string, activeQIndex = 0): Promise<LiveRoomPlayerPayload[]> {
+    if (!PIN_CLEAN_REGEX.test(pin)) return [];
+    try {
+      const playersQuery = query(
+        collection(db, 'liveRooms', pin, 'players'),
+        where('pin', '==', pin)
+      );
+      const snap = await getDocs(playersQuery);
+      return snap.docs.map((d) =>
+        firestoreDocToLivePlayer(d.id, d.data() as Record<string, unknown>, activeQIndex)
+      );
+    } catch (error) {
+      console.warn('LiveRoom host players poll warning:', error);
+      return [];
+    }
   }
 
   async hostUpsertPlayers(pin: string, players: LiveRoomPlayerPayload[]): Promise<void> {
@@ -1764,25 +1790,80 @@ class QuranCbtFirebaseBridge {
     pin: string,
     playerId: string,
     rawNim: string,
-    reason = 'Terdeteksi minimize atau keluar dari layar ujian CBT.'
-  ): Promise<boolean> {
-    if (!PIN_CLEAN_REGEX.test(pin)) return false;
+    reason = 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+    lockedAtMs?: number
+  ): Promise<{
+    ok: boolean;
+    playerLocked: boolean;
+    studentLocked: boolean;
+    roomClosedOrEnded?: boolean;
+    alreadyUnlocked?: boolean;
+    error?: string;
+  }> {
+    if (!PIN_CLEAN_REGEX.test(pin)) {
+      return { ok: false, playerLocked: false, studentLocked: false, roomClosedOrEnded: true };
+    }
     const safeId = sanitizeId(playerId, 64, 'p');
     const cleanNim = normalizeNim(rawNim);
     const safeReason = clampString(reason, 200, 'Terdeteksi minimize atau keluar dari layar ujian CBT.');
     const now = Date.now();
+    const effectiveLockedAt =
+      typeof lockedAtMs === 'number' && lockedAtMs > 0 ? Math.floor(lockedAtMs) : now;
 
+    const roomRef = doc(db, 'liveRooms', pin);
     const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
+
+    let roomPhase = 'QUESTION';
+    try {
+      const roomSnap = await getDoc(roomRef);
+      if (!roomSnap.exists()) {
+        return { ok: false, playerLocked: false, studentLocked: false, roomClosedOrEnded: true };
+      }
+      const rData = roomSnap.data() as Record<string, unknown>;
+      roomPhase = typeof rData.phase === 'string' ? rData.phase : 'LOBBY';
+      if (roomPhase !== 'QUESTION') {
+        return { ok: false, playerLocked: false, studentLocked: false, roomClosedOrEnded: true };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        playerLocked: false,
+        studentLocked: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+
     let prevPlayerViolations = 0;
+    let playerAlreadyLocked = false;
     try {
       const pSnap = await getDoc(pRef);
-      if (!pSnap.exists()) return false;
+      if (!pSnap.exists()) {
+        return { ok: false, playerLocked: false, studentLocked: false, error: 'Dokumen peserta belum ada di ruang Cloud.' };
+      }
       const pData = pSnap.data() as Record<string, unknown>;
-      if (pData.submitted === true || pData.locked === true) return true;
+      if (pData.submitted === true) {
+        return { ok: true, playerLocked: false, studentLocked: false, roomClosedOrEnded: true };
+      }
+      playerAlreadyLocked = pData.locked === true;
       prevPlayerViolations = typeof pData.violationCount === 'number' ? pData.violationCount : 0;
+
+      // Jika laporan ini adalah retry tertunda (bukan kejadian baru) dan Dosen sudah mereset/membuka blokir setelah lockedAtMs, jangan kunci ulang!
+      if (!playerAlreadyLocked && typeof lockedAtMs === 'number' && lockedAtMs > 0) {
+        const updatedTs = pData.updatedAt as { toMillis?: () => number } | undefined;
+        const updatedMs = updatedTs && typeof updatedTs.toMillis === 'function' ? updatedTs.toMillis() : 0;
+        const answeredCount = typeof pData.answeredCount === 'number' ? pData.answeredCount : 0;
+        if (updatedMs > effectiveLockedAt + 2500 && answeredCount === 0) {
+          return { ok: true, playerLocked: false, studentLocked: false, alreadyUnlocked: true };
+        }
+      }
     } catch (err) {
       console.warn('Gagal membaca status pemain sebelum kunci pelanggaran:', err);
-      return false;
+      return {
+        ok: false,
+        playerLocked: false,
+        studentLocked: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
     }
 
     const playerLockPayload = {
@@ -1795,35 +1876,36 @@ class QuranCbtFirebaseBridge {
       answeredCount: 0,
       answeredQIndex: -1,
       answerOption: -1,
-      answerWords: [],
+      answerWords: [] as string[],
       answerTimeLeft: 0,
       submitted: false,
       submittedAt: 0,
       updatedAt: serverTimestamp(),
     };
 
-    const batch = writeBatch(db);
-    batch.update(pRef, playerLockPayload);
+    let sRef: ReturnType<typeof doc> | null = null;
+    let studentLockPayload: Record<string, unknown> | null = null;
+    let studentAlreadyLocked = false;
 
-    let hasStudentUpdate = false;
     if (NIM_VALID_REGEX.test(cleanNim) && safeId === `nim_${cleanNim.toLowerCase()}`) {
-      const sRef = doc(db, 'students', cleanNim);
+      sRef = doc(db, 'students', cleanNim);
       try {
         const sSnap = await getDoc(sRef);
         if (sSnap.exists()) {
           const sData = sSnap.data() as Record<string, unknown>;
-          if (sData.locked !== true) {
+          if (sData.locked === true) {
+            studentAlreadyLocked = true;
+          } else {
             const prevStudentViolations =
               typeof sData.violationCount === 'number' ? sData.violationCount : 0;
-            batch.update(sRef, {
+            studentLockPayload = {
               locked: true,
               lockedAt: now,
               lockReason: safeReason,
               violationCount: Math.min(100, prevStudentViolations + 1),
               lockedPin: pin,
               updatedAt: serverTimestamp(),
-            });
-            hasStudentUpdate = true;
+            };
           }
         }
       } catch (err) {
@@ -1831,20 +1913,67 @@ class QuranCbtFirebaseBridge {
       }
     }
 
+    // Jika keduanya sudah terkunci di Cloud, selesai
+    if (playerAlreadyLocked && (!studentLockPayload || studentAlreadyLocked)) {
+      return { ok: true, playerLocked: true, studentLocked: studentAlreadyLocked };
+    }
+
+    // Jika player sudah terkunci namun dokumen students/{nim} belum, kunci students/{nim} secara terpisah
+    if (playerAlreadyLocked && sRef && studentLockPayload) {
+      try {
+        await updateDoc(sRef, studentLockPayload);
+        return { ok: true, playerLocked: true, studentLocked: true };
+      } catch (err) {
+        console.warn('Gagal melengkapi kunci dokumen students/{nim}:', err);
+        return {
+          ok: true,
+          playerLocked: true,
+          studentLocked: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // Commit atomik liveRooms/{pin}/players/{playerId} + students/{nim}
+    const batch = writeBatch(db);
+    batch.update(pRef, playerLockPayload);
+    if (sRef && studentLockPayload) {
+      batch.update(sRef, studentLockPayload);
+    }
+
     try {
       await batch.commit();
-      return true;
+      return {
+        ok: true,
+        playerLocked: true,
+        studentLocked: Boolean(studentAlreadyLocked || (sRef && studentLockPayload)),
+      };
     } catch (error) {
-      console.warn('Batch kunci pelanggaran minimize gagal, mencoba update liveRooms player saja:', error);
-      if (hasStudentUpdate) {
+      console.warn('Batch kunci pelanggaran minimize gagal, mencoba fallback bertahap:', error);
+      let playerLocked = false;
+      let studentLocked = studentAlreadyLocked;
+      try {
+        await updateDoc(pRef, playerLockPayload);
+        playerLocked = true;
+      } catch (fallbackErr) {
+        console.warn('Fallback kunci player liveRooms juga gagal:', fallbackErr);
+      }
+
+      if (playerLocked && sRef && studentLockPayload) {
         try {
-          await updateDoc(pRef, playerLockPayload);
-          return true;
-        } catch (fallbackErr) {
-          console.warn('Fallback kunci player liveRooms juga gagal:', fallbackErr);
+          await updateDoc(sRef, studentLockPayload);
+          studentLocked = true;
+        } catch (sErr) {
+          console.warn('Fallback kunci dokumen students/{nim} gagal:', sErr);
         }
       }
-      return false;
+
+      return {
+        ok: playerLocked,
+        playerLocked,
+        studentLocked,
+        error: error instanceof Error ? error.message : String(error),
+      };
     }
   }
 
@@ -1852,33 +1981,25 @@ class QuranCbtFirebaseBridge {
     pin: string,
     playerId: string,
     rawNim: string
-  ): Promise<boolean> {
+  ): Promise<{
+    ok: boolean;
+    playerUnlocked: boolean;
+    studentUnlocked: boolean;
+    studentStillLocked: boolean;
+    needsGoogleAuth: boolean;
+    error?: string;
+  }> {
     let cleanNim = normalizeNim(rawNim);
-    let anySuccess = false;
+    let playerUnlocked = false;
     let studentUnlocked = false;
+    let lastError = '';
 
-    const hasValidPin = PIN_CLEAN_REGEX.test(pin) && Boolean(playerId);
-    const safeId = hasValidPin ? sanitizeId(playerId, 64, 'p') : '';
-    const pRef = hasValidPin ? doc(db, 'liveRooms', pin, 'players', safeId) : null;
+    const normalizedPin = PIN_CLEAN_REGEX.test(pin) ? pin : '';
+    const derivedPid =
+      playerId || (NIM_VALID_REGEX.test(cleanNim) ? `nim_${cleanNim.toLowerCase()}` : '');
 
-    let pExists = false;
-    if (pRef) {
-      try {
-        const pSnap = await getDoc(pRef);
-        if (pSnap.exists()) {
-          pExists = true;
-          const pData = pSnap.data() as Record<string, unknown>;
-          if (!cleanNim && typeof pData.nim === 'string') {
-            cleanNim = normalizeNim(pData.nim);
-          }
-        }
-      } catch (err) {
-        console.warn('Gagal memeriksa dokumen peserta liveRooms saat unlock:', err);
-      }
-    }
-
-    const hasValidNim = NIM_VALID_REGEX.test(cleanNim);
-    const sRef = hasValidNim ? doc(db, 'students', cleanNim) : null;
+    // 1. Cek dokumen students/{nim} terlebih dahulu agar kita juga tahu lockedPin aslinya
+    let sRef = NIM_VALID_REGEX.test(cleanNim) ? doc(db, 'students', cleanNim) : null;
     let sExists = false;
     let sLocked = false;
     let sLockedPin = '';
@@ -1889,10 +2010,48 @@ class QuranCbtFirebaseBridge {
           sExists = true;
           const sData = sSnap.data() as Record<string, unknown>;
           sLocked = sData.locked === true;
-          sLockedPin = typeof sData.lockedPin === 'string' ? sData.lockedPin : '';
+          sLockedPin = typeof sData.lockedPin === 'string' && PIN_CLEAN_REGEX.test(sData.lockedPin)
+            ? sData.lockedPin
+            : '';
         }
       } catch (err) {
         console.warn('Gagal memeriksa dokumen mahasiswa saat unlock:', err);
+      }
+    }
+
+    const effectivePin = normalizedPin || sLockedPin;
+    const hasValidPin = PIN_CLEAN_REGEX.test(effectivePin) && Boolean(derivedPid);
+    const safeId = hasValidPin ? sanitizeId(derivedPid, 64, 'p') : '';
+    const pRef = hasValidPin ? doc(db, 'liveRooms', effectivePin, 'players', safeId) : null;
+
+    let pExists = false;
+    if (pRef) {
+      try {
+        const pSnap = await getDoc(pRef);
+        if (pSnap.exists()) {
+          pExists = true;
+          const pData = pSnap.data() as Record<string, unknown>;
+          if (!cleanNim && typeof pData.nim === 'string') {
+            cleanNim = normalizeNim(pData.nim);
+            if (!sRef && NIM_VALID_REGEX.test(cleanNim)) {
+              sRef = doc(db, 'students', cleanNim);
+              try {
+                const sSnap2 = await getDoc(sRef);
+                if (sSnap2.exists()) {
+                  sExists = true;
+                  const sData2 = sSnap2.data() as Record<string, unknown>;
+                  sLocked = sData2.locked === true;
+                  sLockedPin =
+                    typeof sData2.lockedPin === 'string' && PIN_CLEAN_REGEX.test(sData2.lockedPin)
+                      ? sData2.lockedPin
+                      : '';
+                }
+              } catch {}
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Gagal memeriksa dokumen peserta liveRooms saat unlock:', err);
       }
     }
 
@@ -1908,7 +2067,7 @@ class QuranCbtFirebaseBridge {
       correctCount: 0,
       answeredQIndex: -1,
       answerOption: -1,
-      answerWords: [],
+      answerWords: [] as string[],
       answerTimeLeft: 0,
       answeredCount: 0,
       submitted: false,
@@ -1924,15 +2083,15 @@ class QuranCbtFirebaseBridge {
       updatedAt: serverTimestamp(),
     };
 
-    if (pRef && pExists) {
+    if (pRef && pExists && effectivePin) {
       await this.enqueueLiveWrite(async () => {
         const canUnlockStudentInSameBatch =
           Boolean(sRef && sExists && sLocked) &&
-          (sLockedPin === pin || Boolean(auth.currentUser && auth.currentUser.emailVerified));
+          (sLockedPin === effectivePin || Boolean(auth.currentUser && auth.currentUser.emailVerified));
 
         const tryCommit = async (includeStudent: boolean): Promise<boolean> => {
           const batch = writeBatch(db);
-          const authorized = await this.attachHostAuthUpdate(batch, pin);
+          const authorized = await this.attachHostAuthUpdate(batch, effectivePin);
           if (!authorized) return false;
           batch.update(pRef, playerResetPayload);
           if (includeStudent && sRef) {
@@ -1945,18 +2104,20 @@ class QuranCbtFirebaseBridge {
         try {
           const ok = await tryCommit(canUnlockStudentInSameBatch);
           if (ok) {
-            anySuccess = true;
+            playerUnlocked = true;
             if (canUnlockStudentInSameBatch) {
               studentUnlocked = true;
             }
           }
         } catch (error) {
+          lastError = error instanceof Error ? error.message : String(error);
           console.warn('Gagal batch unlock liveRooms + students:', error);
           if (canUnlockStudentInSameBatch) {
             try {
               const fallbackOk = await tryCommit(false);
-              if (fallbackOk) anySuccess = true;
+              if (fallbackOk) playerUnlocked = true;
             } catch (fallbackErr) {
+              lastError = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
               console.warn('Fallback unlock peserta liveRooms gagal:', fallbackErr);
             }
           }
@@ -1964,19 +2125,19 @@ class QuranCbtFirebaseBridge {
       });
     }
 
-    if (sRef && sExists && !studentUnlocked) {
+    if (sRef && sExists && sLocked && !studentUnlocked) {
       // 1. Jika memiliki secret host untuk lockedPin tersebut, buka kunci secara kriptografis tanpa perlu Google Admin
-      if (sLocked && PIN_CLEAN_REGEX.test(sLockedPin) && this.liveRoomHostSecrets.has(sLockedPin)) {
+      if (PIN_CLEAN_REGEX.test(sLockedPin) && this.liveRoomHostSecrets.has(sLockedPin)) {
         await this.enqueueLiveWrite(async () => {
           try {
             const batch = writeBatch(db);
             const authorized = await this.attachHostAuthUpdate(batch, sLockedPin);
             if (!authorized) return;
-            batch.update(sRef, studentUnlockPayload);
+            batch.update(sRef!, studentUnlockPayload);
             await batch.commit();
-            anySuccess = true;
             studentUnlocked = true;
           } catch (error) {
+            lastError = error instanceof Error ? error.message : String(error);
             console.warn('Gagal membuka kunci dokumen students via host secret:', error);
           }
         });
@@ -1986,15 +2147,26 @@ class QuranCbtFirebaseBridge {
       if (!studentUnlocked && auth.currentUser) {
         try {
           await updateDoc(sRef, studentUnlockPayload);
-          anySuccess = true;
           studentUnlocked = true;
         } catch (error) {
+          lastError = error instanceof Error ? error.message : String(error);
           console.warn('Gagal membuka kunci akun mahasiswa di Firestore:', error);
         }
       }
     }
 
-    return anySuccess;
+    const studentStillLocked = Boolean(sExists && sLocked && !studentUnlocked);
+    const needsGoogleAuth = Boolean(studentStillLocked && !auth.currentUser);
+    const ok = !studentStillLocked && (playerUnlocked || studentUnlocked || (!pExists && !sLocked));
+
+    return {
+      ok,
+      playerUnlocked,
+      studentUnlocked,
+      studentStillLocked,
+      needsGoogleAuth,
+      error: lastError || undefined,
+    };
   }
 
   async hostLockStudentInCloud(

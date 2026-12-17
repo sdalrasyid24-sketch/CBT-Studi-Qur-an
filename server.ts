@@ -118,6 +118,83 @@ const STUDENTS_DATA_DIR = path.resolve(__dirname, 'data');
 const STUDENTS_FILE_PATH = path.join(STUDENTS_DATA_DIR, 'students.json');
 const NIM_REGEX = /^[a-zA-Z0-9_-]{3,32}$/;
 const studentRoster = new Map<string, StudentRosterRecord>();
+const lastUnlockedAtByNim = new Map<string, number>();
+
+function extractNimFromRoomPlayer(player: RoomPlayer | undefined | null): string {
+  if (!player) return '';
+  const direct = normalizeNimValue(player.nim);
+  if (direct) return direct;
+  const pid = String(player.id || '');
+  if (pid.startsWith('nim_')) {
+    return normalizeNimValue(pid.slice(4));
+  }
+  return '';
+}
+
+function mergeIncomingHostRoomState(
+  prevRoom: RoomState | undefined,
+  nextRoom: RoomState
+): { merged: RoomState; unnotifiedLocks: RoomPlayer[] } {
+  const unnotifiedLocks: RoomPlayer[] = [];
+  if (!prevRoom || prevRoom.phase !== 'QUESTION' || nextRoom.phase !== 'QUESTION') {
+    return { merged: nextRoom, unnotifiedLocks };
+  }
+  if (
+    prevRoom.questionStartTime > 0 &&
+    nextRoom.questionStartTime > 0 &&
+    prevRoom.questionStartTime !== nextRoom.questionStartTime
+  ) {
+    return { merged: nextRoom, unnotifiedLocks };
+  }
+
+  const prevPlayers = Array.isArray(prevRoom.players) ? prevRoom.players : [];
+  const nextPlayers = Array.isArray(nextRoom.players) ? nextRoom.players.map((p) => ({ ...p })) : [];
+
+  for (const prevP of prevPlayers) {
+    if (!prevP || prevP.isBot || !prevP.locked || prevP.submitted) continue;
+    const nim = extractNimFromRoomPlayer(prevP);
+    const unlockedAt = nim ? lastUnlockedAtByNim.get(nim) || 0 : 0;
+    const prevLockedAt = Number(prevP.lockedAt) || 0;
+    // Jika Dosen sudah secara eksplisit membuka blokir setelah kejadian kunci ini, hormati status unlocked
+    if (unlockedAt > 0 && unlockedAt >= prevLockedAt) continue;
+
+    const matchIdx = nextPlayers.findIndex(
+      (np) => np.id === prevP.id || (nim && extractNimFromRoomPlayer(np) === nim)
+    );
+    if (matchIdx >= 0) {
+      const np = nextPlayers[matchIdx];
+      if (!np.locked && !np.submitted) {
+        nextPlayers[matchIdx] = {
+          ...np,
+          locked: true,
+          lockedAt: prevLockedAt || Date.now(),
+          lockReason: prevP.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+          violationCount: Math.max(1, Number(prevP.violationCount) || 1),
+          score: 0,
+          lastDelta: 0,
+          lastBasePoints: 0,
+          lastStreakBonus: 0,
+          streak: 0,
+          correctCount: 0,
+          currentAnswer: null,
+          answerTimeLeft: 0,
+          answeredCount: 0,
+          submitted: false,
+          submittedAt: 0,
+        };
+        unnotifiedLocks.push(nextPlayers[matchIdx]);
+      }
+    }
+  }
+
+  return {
+    merged: {
+      ...nextRoom,
+      players: nextPlayers,
+    },
+    unnotifiedLocks,
+  };
+}
 
 function normalizeNimValue(raw: unknown): string {
   return String(raw ?? '')
@@ -519,12 +596,23 @@ async function startServer() {
   });
 
   // Endpoint penguncian otomatis saat mahasiswa terdeteksi minimize / keluar layar ujian
-  app.post('/api/students/:nim/lock', (req, res) => {
+  app.post('/api/students/:nim/lock', express.text({ type: ['text/plain', 'application/octet-stream'], limit: '16kb' }), (req, res) => {
+    let parsedBody: Record<string, unknown> = {};
+    if (req.body && typeof req.body === 'object') {
+      parsedBody = req.body as Record<string, unknown>;
+    } else if (typeof req.body === 'string' && req.body.trim().startsWith('{')) {
+      try {
+        parsedBody = JSON.parse(req.body) as Record<string, unknown>;
+      } catch {}
+    }
+
     const nim = normalizeNimValue(req.params.nim);
-    const pin = String(req.body?.pin || '').trim();
-    const playerId = String(req.body?.playerId || '').trim();
+    const pin = String(parsedBody.pin || '').trim();
+    const playerId = String(parsedBody.playerId || '').trim();
+    const studentName = String(parsedBody.name || '').trim().slice(0, 80);
+    const className = String(parsedBody.className || '').trim().slice(0, 60);
     const reason =
-      String(req.body?.reason || '').trim().slice(0, 200) ||
+      String(parsedBody.reason || '').trim().slice(0, 200) ||
       'Terdeteksi minimize atau keluar dari layar ujian CBT.';
 
     if (!NIM_REGEX.test(nim)) {
@@ -533,6 +621,7 @@ async function startServer() {
     }
 
     const now = Date.now();
+    const lockedAt = Math.max(0, Math.floor(Number(parsedBody.lockedAt) || 0)) || now;
     const entry = PIN_REGEX.test(pin) ? rooms.get(pin) : undefined;
     const targetPlayer = entry
       ? entry.state.players.find(
@@ -542,7 +631,10 @@ async function startServer() {
         )
       : undefined;
 
-    if (entry && entry.state.phase === 'QUESTION' && targetPlayer && !targetPlayer.submitted) {
+    if (entry && (entry.state.phase === 'QUESTION' || entry.state.phase === 'FINAL') && targetPlayer && !targetPlayer.submitted) {
+      const alreadyLockedSameEvent = Boolean(
+        targetPlayer.locked && Math.abs((targetPlayer.lockedAt || 0) - lockedAt) < 4000
+      );
       targetPlayer.score = 0;
       targetPlayer.lastDelta = 0;
       targetPlayer.lastBasePoints = 0;
@@ -555,9 +647,11 @@ async function startServer() {
       targetPlayer.submitted = false;
       targetPlayer.submittedAt = 0;
       targetPlayer.locked = true;
-      targetPlayer.lockedAt = now;
+      targetPlayer.lockedAt = lockedAt;
       targetPlayer.lockReason = reason;
-      targetPlayer.violationCount = Math.min(50, (targetPlayer.violationCount || 0) + 1);
+      if (!alreadyLockedSameEvent) {
+        targetPlayer.violationCount = Math.min(50, (targetPlayer.violationCount || 0) + 1);
+      }
       entry.updatedAt = now;
 
       if (entry.hostSocket && entry.hostSocket.readyState === WebSocket.OPEN) {
@@ -567,10 +661,10 @@ async function startServer() {
             pin,
             playerId: targetPlayer.id,
             nim,
-            name: targetPlayer.name,
+            name: targetPlayer.name || studentName || nim,
             reason,
-            lockedAt: now,
-            violationCount: targetPlayer.violationCount,
+            lockedAt,
+            violationCount: targetPlayer.violationCount || 1,
           },
           ts: now,
         });
@@ -578,19 +672,38 @@ async function startServer() {
       broadcastRoomSync(entry);
     }
 
-    const rosterEntry = studentRoster.get(nim);
+    let rosterEntry = studentRoster.get(nim);
     if (rosterEntry) {
+      const alreadyLockedSameEvent = Boolean(
+        rosterEntry.locked && Math.abs((rosterEntry.lockedAt || 0) - lockedAt) < 4000
+      );
       rosterEntry.locked = true;
-      rosterEntry.lockedAt = now;
+      rosterEntry.lockedAt = lockedAt;
       rosterEntry.lockReason = reason;
-      rosterEntry.violationCount = Math.min(100, (rosterEntry.violationCount || 0) + 1);
+      if (!alreadyLockedSameEvent) {
+        rosterEntry.violationCount = Math.min(100, (rosterEntry.violationCount || 0) + 1);
+      }
       rosterEntry.lockedPin = PIN_REGEX.test(pin) ? pin : rosterEntry.lockedPin || '';
       rosterEntry.updatedAt = now;
       studentRoster.set(nim, rosterEntry);
       saveStudentsToDisk();
+    } else if (studentName || targetPlayer?.name) {
+      rosterEntry = {
+        nim,
+        name: targetPlayer?.name || studentName || nim,
+        className: targetPlayer?.className || className || '',
+        locked: true,
+        lockedAt,
+        lockReason: reason,
+        violationCount: 1,
+        lockedPin: PIN_REGEX.test(pin) ? pin : '',
+        updatedAt: now,
+      };
+      studentRoster.set(nim, rosterEntry);
+      saveStudentsToDisk();
     }
 
-    res.json({ ok: true, locked: true, lockedAt: now, student: rosterEntry || null });
+    res.json({ ok: true, locked: true, lockedAt, student: rosterEntry || null });
   });
 
   // Endpoint khusus Dosen: reset & buka kunci akun satu mahasiswa agar bisa login kembali
@@ -607,6 +720,7 @@ async function startServer() {
     }
 
     const now = Date.now();
+    lastUnlockedAtByNim.set(nim, now);
     const rosterEntry = studentRoster.get(nim);
     if (rosterEntry) {
       rosterEntry.locked = false;
@@ -667,6 +781,7 @@ async function startServer() {
         rec.lockedPin = '';
         rec.updatedAt = now;
         studentRoster.set(nim, rec);
+        lastUnlockedAtByNim.set(nim, now);
         unlockedCount++;
       }
     }
@@ -676,6 +791,8 @@ async function startServer() {
       let modified = false;
       for (const p of entry.state.players) {
         if (p.locked) {
+          const pNim = extractNimFromRoomPlayer(p);
+          if (pNim) lastUnlockedAtByNim.set(pNim, now);
           p.locked = false;
           p.lockedAt = 0;
           p.lockReason = '';
@@ -733,8 +850,26 @@ async function startServer() {
       };
       rooms.set(pin, entry);
     } else {
-      entry.state = room;
+      const { merged, unnotifiedLocks } = mergeIncomingHostRoomState(entry.state, room);
+      entry.state = merged;
       entry.updatedAt = Date.now();
+      if (unnotifiedLocks.length > 0 && entry.hostSocket && entry.hostSocket.readyState === WebSocket.OPEN) {
+        for (const lp of unnotifiedLocks) {
+          sendJson(entry.hostSocket, {
+            type: 'PLAYER_VIOLATION',
+            payload: {
+              pin,
+              playerId: lp.id,
+              nim: extractNimFromRoomPlayer(lp),
+              name: lp.name || 'Mahasiswa',
+              reason: lp.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+              lockedAt: lp.lockedAt || Date.now(),
+              violationCount: lp.violationCount || 1,
+            },
+            ts: Date.now(),
+          });
+        }
+      }
     }
 
     broadcastRoomSync(entry);
@@ -791,6 +926,7 @@ async function startServer() {
         }
 
         let entry = rooms.get(room.pin);
+        let unnotifiedLocks: RoomPlayer[] = [];
         if (!entry) {
           entry = {
             state: room,
@@ -800,10 +936,29 @@ async function startServer() {
           };
           rooms.set(room.pin, entry);
         } else {
-          entry.state = room;
+          const mergedResult = mergeIncomingHostRoomState(entry.state, room);
+          entry.state = mergedResult.merged;
+          unnotifiedLocks = mergedResult.unnotifiedLocks;
           entry.updatedAt = Date.now();
         }
         attachClientToRoom(ws, room.pin, 'HOST', null, effectiveToken || null);
+        if (unnotifiedLocks.length > 0 && ws.readyState === WebSocket.OPEN) {
+          for (const lp of unnotifiedLocks) {
+            sendJson(ws, {
+              type: 'PLAYER_VIOLATION',
+              payload: {
+                pin: room.pin,
+                playerId: lp.id,
+                nim: extractNimFromRoomPlayer(lp),
+                name: lp.name || 'Mahasiswa',
+                reason: lp.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+                lockedAt: lp.lockedAt || Date.now(),
+                violationCount: lp.violationCount || 1,
+              },
+              ts: Date.now(),
+            });
+          }
+        }
         broadcastRoomSync(entry, ws);
         return;
       }
@@ -999,17 +1154,26 @@ async function startServer() {
         const pin = String(payload?.pin || '').trim();
         const playerId = String(payload?.playerId || '').trim();
         const nim = normalizeNimValue(payload?.nim);
+        const studentName = String(payload?.name || '').trim().slice(0, 80);
         const reason =
           String(payload?.reason || '').trim().slice(0, 200) ||
           'Terdeteksi minimize atau keluar dari layar ujian CBT.';
         if (!PIN_REGEX.test(pin) || !playerId) return;
 
-        const entry = rooms.get(pin);
-        if (!entry || entry.state.phase !== 'QUESTION') return;
-
         const now = Date.now();
-        const target = entry.state.players.find((p) => p.id === playerId && !p.isBot);
-        if (target && !target.submitted) {
+        const lockedAt = Math.max(0, Math.floor(Number(payload?.lockedAt) || 0)) || now;
+        const entry = rooms.get(pin);
+        const target =
+          entry && (entry.state.phase === 'QUESTION' || entry.state.phase === 'FINAL')
+            ? entry.state.players.find(
+                (p) => !p.isBot && (p.id === playerId || (nim && normalizeNimValue(p.nim) === nim))
+              )
+            : undefined;
+
+        if (entry && target && !target.submitted) {
+          const alreadyLockedSameEvent = Boolean(
+            target.locked && Math.abs((target.lockedAt || 0) - lockedAt) < 4000
+          );
           target.score = 0;
           target.lastDelta = 0;
           target.lastBasePoints = 0;
@@ -1022,9 +1186,11 @@ async function startServer() {
           target.submitted = false;
           target.submittedAt = 0;
           target.locked = true;
-          target.lockedAt = now;
+          target.lockedAt = lockedAt;
           target.lockReason = reason;
-          target.violationCount = Math.min(50, (target.violationCount || 0) + 1);
+          if (!alreadyLockedSameEvent) {
+            target.violationCount = Math.min(50, (target.violationCount || 0) + 1);
+          }
           entry.updatedAt = now;
         }
 
@@ -1032,33 +1198,53 @@ async function startServer() {
         if (effectiveNim) {
           const rosterRec = studentRoster.get(effectiveNim);
           if (rosterRec) {
+            const alreadyLockedSameEvent = Boolean(
+              rosterRec.locked && Math.abs((rosterRec.lockedAt || 0) - lockedAt) < 4000
+            );
             rosterRec.locked = true;
-            rosterRec.lockedAt = now;
+            rosterRec.lockedAt = lockedAt;
             rosterRec.lockReason = reason;
-            rosterRec.violationCount = Math.min(100, (rosterRec.violationCount || 0) + 1);
+            if (!alreadyLockedSameEvent) {
+              rosterRec.violationCount = Math.min(100, (rosterRec.violationCount || 0) + 1);
+            }
             rosterRec.lockedPin = pin;
             rosterRec.updatedAt = now;
             studentRoster.set(effectiveNim, rosterRec);
             saveStudentsToDisk();
+          } else if (studentName || target?.name) {
+            studentRoster.set(effectiveNim, {
+              nim: effectiveNim,
+              name: target?.name || studentName || effectiveNim,
+              className: target?.className || '',
+              locked: true,
+              lockedAt,
+              lockReason: reason,
+              violationCount: 1,
+              lockedPin: pin,
+              updatedAt: now,
+            });
+            saveStudentsToDisk();
           }
         }
 
-        if (entry.hostSocket && entry.hostSocket.readyState === WebSocket.OPEN) {
+        if (entry && entry.hostSocket && entry.hostSocket.readyState === WebSocket.OPEN) {
           sendJson(entry.hostSocket, {
             type: 'PLAYER_VIOLATION',
             payload: {
               pin,
-              playerId,
+              playerId: target?.id || playerId,
               nim: effectiveNim,
-              name: target?.name || String(payload?.name || 'Mahasiswa'),
+              name: target?.name || studentName || effectiveNim || 'Mahasiswa',
               reason,
-              lockedAt: now,
+              lockedAt,
               violationCount: target?.violationCount || 1,
             },
             ts: now,
           });
         }
-        broadcastRoomSync(entry, ws);
+        if (entry) {
+          broadcastRoomSync(entry, ws);
+        }
         return;
       }
 

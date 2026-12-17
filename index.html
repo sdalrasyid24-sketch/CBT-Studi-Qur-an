@@ -3191,70 +3191,73 @@
             SoundFX.join();
             showToast(`${newEntry.avatar.emoji} ${newEntry.name}${cpNim ? ` (${cpNim})` : ''} baru saja bergabung!`, 'info');
             lobbyChanged = true;
-          } else if (App.room.phase === 'QUESTION' || App.room.phase === 'FINAL') {
+          } else {
             monitorChanged = true;
-            if (isLocked) {
-              lockStateChanged = true;
-              hostSyncLockedStudentLocallyAndServer(cpNim, newEntry.name, newEntry.lockReason, newEntry.lockedAt, newEntry.violationCount);
-              recordHostViolationNotification({
-                nim: cpNim,
-                playerId: newEntry.id,
-                name: newEntry.name,
-                className: newEntry.className,
-                reason: newEntry.lockReason,
-                lockedAt: newEntry.lockedAt,
-                violationCount: newEntry.violationCount,
-                pin: App.room.pin
-              });
-            }
+          }
+
+          if (isLocked) {
+            lockStateChanged = true;
+            hostSyncLockedStudentLocallyAndServer(cpNim, newEntry.name, newEntry.lockReason, newEntry.lockedAt, newEntry.violationCount);
+            recordHostViolationNotification({
+              nim: cpNim,
+              playerId: newEntry.id,
+              name: newEntry.name,
+              className: newEntry.className,
+              reason: newEntry.lockReason,
+              lockedAt: newEntry.lockedAt,
+              violationCount: newEntry.violationCount,
+              pin: App.room.pin
+            });
           }
         } else {
           if (cpNim && !existing.nim) existing.nim = cpNim;
           if (cp.className && !existing.className) existing.className = cp.className;
+
+          // Sinkronkan status kunci akun pada semua fase agar dashboard Dosen tidak pernah melewatkan blokir
+          if (cp.locked && !cp.submitted && !existing.locked) {
+            existing.locked = true;
+            existing.lockedAt = Number(cp.lockedAt) || Date.now();
+            existing.lockReason = cp.lockReason || 'Terdeteksi minimize / keluar layar ujian.';
+            existing.violationCount = Math.max(1, Number(cp.violationCount) || 1);
+            existing.answeredCount = 0;
+            existing.score = 0;
+            existing.correctCount = 0;
+            existing.submitted = false;
+            existing.submittedAt = 0;
+            monitorChanged = true;
+            lockStateChanged = true;
+            const resolvedNim = extractNimFromPlayer(existing) || cpNim;
+            if (resolvedNim && !existing.nim) existing.nim = resolvedNim;
+            hostSyncLockedStudentLocallyAndServer(resolvedNim, existing.name, existing.lockReason, existing.lockedAt, existing.violationCount);
+            recordHostViolationNotification({
+              nim: resolvedNim,
+              playerId: existing.id,
+              name: existing.name,
+              className: existing.className,
+              reason: existing.lockReason,
+              lockedAt: existing.lockedAt,
+              violationCount: existing.violationCount,
+              pin: App.room.pin
+            });
+          } else if (!cp.locked && existing.locked) {
+            existing.locked = false;
+            existing.lockedAt = 0;
+            existing.lockReason = '';
+            monitorChanged = true;
+            lockStateChanged = true;
+            const resolvedNim = extractNimFromPlayer(existing) || cpNim;
+            App.hostViolationLog.forEach(item => {
+              if ((resolvedNim && item.nim === resolvedNim) || item.playerId === existing.id) {
+                item.resolved = true;
+              }
+            });
+          }
 
           if (App.room.phase === 'QUESTION' || App.room.phase === 'FINAL') {
             const nextAnswered = Math.max(0, Number(cp.answeredCount) || 0);
             if (existing.answeredCount !== nextAnswered) {
               existing.answeredCount = nextAnswered;
               monitorChanged = true;
-            }
-            if (cp.locked && !existing.locked) {
-              existing.locked = true;
-              existing.lockedAt = Number(cp.lockedAt) || Date.now();
-              existing.lockReason = cp.lockReason || 'Terdeteksi minimize / keluar layar ujian.';
-              existing.violationCount = Math.max(1, Number(cp.violationCount) || 1);
-              existing.answeredCount = 0;
-              existing.score = 0;
-              existing.correctCount = 0;
-              existing.submitted = false;
-              existing.submittedAt = 0;
-              monitorChanged = true;
-              lockStateChanged = true;
-              const resolvedNim = extractNimFromPlayer(existing) || cpNim;
-              if (resolvedNim && !existing.nim) existing.nim = resolvedNim;
-              hostSyncLockedStudentLocallyAndServer(resolvedNim, existing.name, existing.lockReason, existing.lockedAt, existing.violationCount);
-              recordHostViolationNotification({
-                nim: resolvedNim,
-                playerId: existing.id,
-                name: existing.name,
-                className: existing.className,
-                reason: existing.lockReason,
-                lockedAt: existing.lockedAt,
-                violationCount: existing.violationCount,
-                pin: App.room.pin
-              });
-            } else if (!cp.locked && existing.locked) {
-              existing.locked = false;
-              existing.lockedAt = 0;
-              existing.lockReason = '';
-              monitorChanged = true;
-              lockStateChanged = true;
-              const resolvedNim = extractNimFromPlayer(existing) || cpNim;
-              App.hostViolationLog.forEach(item => {
-                if ((resolvedNim && item.nim === resolvedNim) || item.playerId === existing.id) {
-                  item.resolved = true;
-                }
-              });
             }
             if (cp.submitted && !existing.submitted) {
               existing.submitted = true;
@@ -3400,6 +3403,138 @@
       if (!nim) return null;
       const map = loadLocalLockedNimsMap();
       return map[nim] && map[nim].locked ? map[nim] : null;
+    }
+
+    const STORAGE_PENDING_VIOLATION_KEY = 'qurancbt_pending_violation_v1';
+    let activePendingViolationFlushPromise = null;
+
+    function savePendingStudentViolation(record) {
+      try {
+        if (!record) {
+          localStorage.removeItem(STORAGE_PENDING_VIOLATION_KEY);
+          return;
+        }
+        localStorage.setItem(STORAGE_PENDING_VIOLATION_KEY, JSON.stringify(record));
+      } catch (e) {}
+    }
+
+    function loadPendingStudentViolation() {
+      try {
+        const raw = localStorage.getItem(STORAGE_PENDING_VIOLATION_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || !parsed.nim) return null;
+        // Kedaluwarsa otomatis setelah 6 jam agar tidak mengganggu sesi hari berikutnya
+        if (Date.now() - (Number(parsed.lockedAt) || 0) > 6 * 60 * 60 * 1000) {
+          localStorage.removeItem(STORAGE_PENDING_VIOLATION_KEY);
+          return null;
+        }
+        return parsed;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function clearPendingStudentViolation(matchNim = '') {
+      try {
+        if (!matchNim) {
+          localStorage.removeItem(STORAGE_PENDING_VIOLATION_KEY);
+          return;
+        }
+        const cur = loadPendingStudentViolation();
+        if (cur && normalizeNimClient(cur.nim) === normalizeNimClient(matchNim)) {
+          localStorage.removeItem(STORAGE_PENDING_VIOLATION_KEY);
+        }
+      } catch (e) {}
+    }
+
+    async function flushPendingStudentViolation(options = {}) {
+      const pending = loadPendingStudentViolation();
+      if (!pending) return false;
+      if (activePendingViolationFlushPromise) {
+        return activePendingViolationFlushPromise;
+      }
+
+      activePendingViolationFlushPromise = (async () => {
+        const cur = loadPendingStudentViolation();
+        if (!cur) return false;
+        const pin = String(cur.pin || '').trim();
+        const playerId = String(cur.playerId || '').trim();
+        const nim = normalizeNimClient(cur.nim || '');
+        const studentName = String(cur.name || nim || 'Mahasiswa').slice(0, 80);
+        const className = String(cur.className || '').slice(0, 60);
+        const reason = String(cur.reason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.').slice(0, 200);
+        const lockedAt = Number(cur.lockedAt) || Date.now();
+
+        let syncedFirestore = Boolean(cur.syncedFirestore);
+        let syncedServer = Boolean(cur.syncedServer);
+        let roomClosedOrEnded = false;
+
+        // 1. Kirim laporan pelanggaran ke server Express + WS (jika tersedia)
+        if (!syncedServer && nim && !httpRoomsDisabled) {
+          try {
+            const res = await fetch(`/api/students/${encodeURIComponent(nim)}/lock`, {
+              method: 'POST',
+              keepalive: true,
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ pin, playerId, name: studentName, className, reason, lockedAt })
+            });
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (res.ok && ct.includes('application/json')) {
+              syncedServer = true;
+            }
+          } catch (err) {}
+        }
+
+        if (pin && playerId) {
+          broadcastEvent('PLAYER_VIOLATION', {
+            pin,
+            playerId,
+            nim,
+            name: studentName,
+            reason,
+            lockedAt
+          });
+        }
+
+        // 2. Kirim laporan pelanggaran ke Cloud Firestore (liveRooms/{pin}/players/{playerId} + students/{nim})
+        if (!syncedFirestore && pin && playerId) {
+          const fb = window.QuranCbtFirebase || (options.waitForFirebase ? await waitForFirebaseBridge(2500) : null);
+          if (fb && typeof fb.playerReportMinimizeViolation === 'function') {
+            try {
+              const cloudRes = await fb.playerReportMinimizeViolation(pin, playerId, nim, reason, lockedAt);
+              if (cloudRes && cloudRes.alreadyUnlocked) {
+                syncedFirestore = true;
+                setLocalStudentLock(nim, false);
+              } else if (cloudRes && (cloudRes.ok || cloudRes.playerLocked)) {
+                syncedFirestore = true;
+              } else if (cloudRes && cloudRes.roomClosedOrEnded) {
+                roomClosedOrEnded = true;
+              }
+            } catch (err) {}
+          }
+        }
+
+        // Jika sudah tersinkron ke Cloud Firestore (atau sesi ujian sudah selesai/tutup), hapus antrean agar tidak mengunci ulang setelah Dosen mereset
+        if (syncedFirestore || roomClosedOrEnded || (!pin && syncedServer)) {
+          clearPendingStudentViolation(nim);
+          return true;
+        }
+
+        savePendingStudentViolation({
+          ...cur,
+          syncedFirestore,
+          syncedServer,
+          lastAttemptAt: Date.now()
+        });
+        return syncedFirestore || syncedServer;
+      })();
+
+      try {
+        return await activePendingViolationFlushPromise;
+      } finally {
+        activePendingViolationFlushPromise = null;
+      }
     }
 
     function normalizeStudentRosterItem(s, prev = null) {
@@ -3645,6 +3780,13 @@
 
     async function loadStudentRoster() {
       App.students.loading = true;
+      const prevLockedMap = new Map();
+      (Array.isArray(App.students.list) ? App.students.list : []).forEach(s => {
+        const nim = normalizeNimClient(s && s.nim);
+        if (nim) prevLockedMap.set(nim, Boolean(s.locked));
+      });
+      const hadExistingRoster = prevLockedMap.size > 0;
+
       const localList = loadStudentsFromLocal();
       if (App.students.list.length === 0 && localList.length > 0) {
         App.students.list = localList;
@@ -3657,7 +3799,7 @@
       });
 
       // 1. Muat dari server Express (persisted JSON)
-      if (App.adminToken) {
+      if (App.adminToken && !httpRoomsDisabled) {
         try {
           const res = await fetch('/api/students', {
             headers: {
@@ -3697,11 +3839,63 @@
         } catch (e) {}
       }
 
-      App.students.list = Array.from(map.values()).sort((a, b) => a.nim.localeCompare(b.nim));
+      const nextList = Array.from(map.values()).sort((a, b) => a.nim.localeCompare(b.nim));
+      App.students.list = nextList;
       App.students.loading = false;
       saveStudentsToLocal(App.students.list);
-      if (App.screen === 'HOST_STUDENTS' || App.screen === 'HOST_LOBBY') {
-        render();
+
+      if (App.role === 'HOST') {
+        let roomLockChanged = false;
+        nextList.forEach(s => {
+          const nim = normalizeNimClient(s.nim);
+          if (!nim) return;
+          const wasLocked = prevLockedMap.get(nim) === true;
+          const pid = 'nim_' + nim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56);
+          const rp = Array.isArray(App.room.players)
+            ? App.room.players.find(p => p.id === pid || normalizeNimClient(p.nim) === nim)
+            : null;
+
+          if (s.locked) {
+            if (rp && !rp.locked && !rp.submitted) {
+              rp.locked = true;
+              rp.lockedAt = Number(s.lockedAt) || Date.now();
+              rp.lockReason = s.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.';
+              rp.violationCount = Math.max(1, Number(s.violationCount) || 1);
+              rp.answeredCount = 0;
+              rp.score = 0;
+              rp.correctCount = 0;
+              roomLockChanged = true;
+            }
+            if (!wasLocked && hadExistingRoster) {
+              recordHostViolationNotification({
+                nim,
+                playerId: pid,
+                name: s.name || nim,
+                className: s.className || '',
+                reason: s.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+                lockedAt: Number(s.lockedAt) || Date.now(),
+                violationCount: Number(s.violationCount) || 1,
+                pin: s.lockedPin || App.room.pin || ''
+              });
+            }
+          } else if (wasLocked && !s.locked) {
+            App.hostViolationLog.forEach(item => {
+              if (item.nim === nim) item.resolved = true;
+            });
+          }
+        });
+
+        updateHostBlockedHeaderBadge();
+        if (App.screen === 'HOST_QUESTION') {
+          if (roomLockChanged) updateHostMonitorUI();
+        } else if (
+          App.screen === 'HOST_STUDENTS' ||
+          App.screen === 'HOST_LOBBY' ||
+          App.screen === 'HOST_BLOCKED' ||
+          App.screen === 'HOST_FINAL'
+        ) {
+          render();
+        }
       }
     }
 
@@ -3941,6 +4135,50 @@
       );
     }
 
+    let hostBlockedPollTimer = null;
+    let hostRefreshInFlight = false;
+
+    function stopHostBlockedPoll() {
+      if (hostBlockedPollTimer) {
+        clearInterval(hostBlockedPollTimer);
+        hostBlockedPollTimer = null;
+      }
+    }
+
+    async function hostRefreshBlockedAndPlayers(silent = true) {
+      if (App.role !== 'HOST' || hostRefreshInFlight) return;
+      hostRefreshInFlight = true;
+      try {
+        const fb = window.QuranCbtFirebase;
+        if (fb && App.room.pin && typeof fb.hostFetchRoomPlayers === 'function') {
+          try {
+            const cloudPlayers = await fb.hostFetchRoomPlayers(App.room.pin, App.room.currentQIndex || 0);
+            if (Array.isArray(cloudPlayers) && cloudPlayers.length > 0) {
+              handleFirestorePlayersForHost(cloudPlayers);
+            }
+          } catch (err) {}
+        }
+        await loadStudentRoster();
+        updateHostBlockedHeaderBadge();
+        if (App.screen === 'HOST_QUESTION') {
+          updateHostMonitorUI();
+        } else if (App.screen === 'HOST_BLOCKED' || App.screen === 'HOST_STUDENTS') {
+          render();
+        }
+        if (!silent) {
+          const cnt = getMergedLockedAccounts().length;
+          showToast(
+            cnt > 0
+              ? `Status diperbarui: ditemukan ${cnt} akun mahasiswa terblokir.`
+              : 'Status diperbarui: belum ada akun mahasiswa yang terblokir.',
+            cnt > 0 ? 'warn' : 'info'
+          );
+        }
+      } finally {
+        hostRefreshInFlight = false;
+      }
+    }
+
     function hostOpenBlockedAccounts() {
       SoundFX.click();
       if (App.screen && App.screen.startsWith('HOST_') && App.screen !== 'HOST_BLOCKED' && App.screen !== 'HOST_LOGIN') {
@@ -3950,13 +4188,21 @@
       render();
       if (App.firebase && App.firebase.connected && App.firebase.user) {
         attachCloudStudentsAndAutoPush();
-      } else {
-        loadStudentRoster();
       }
+      hostRefreshBlockedAndPlayers(true);
+      stopHostBlockedPoll();
+      hostBlockedPollTimer = setInterval(() => {
+        if (App.role !== 'HOST' || App.screen !== 'HOST_BLOCKED') {
+          stopHostBlockedPoll();
+          return;
+        }
+        hostRefreshBlockedAndPlayers(true);
+      }, 5000);
     }
 
     function hostCloseBlockedAccounts() {
       SoundFX.click();
+      stopHostBlockedPoll();
       const fallback = App.room.phase === 'QUESTION'
         ? 'HOST_QUESTION'
         : App.room.phase === 'FINAL'
@@ -3967,6 +4213,19 @@
         : fallback;
       App.screen = target;
       render();
+    }
+
+    function hostManualUnlockByNim(e) {
+      if (e) e.preventDefault();
+      const input = document.getElementById('host-manual-unlock-nim');
+      const cleanNim = normalizeNimClient(input ? input.value : '');
+      if (!/^[a-zA-Z0-9_-]{3,32}$/.test(cleanNim)) {
+        showToast('Masukkan NIM mahasiswa yang valid (minimal 3 karakter).', 'warn');
+        return;
+      }
+      if (input) input.value = '';
+      const derivedPid = 'nim_' + cleanNim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56);
+      hostUnlockStudentAccount(cleanNim, derivedPid);
     }
 
     function hostClearViolationLog() {
@@ -4002,7 +4261,9 @@
           body: JSON.stringify({
             pin: App.room.pin || '',
             playerId: 'nim_' + nim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56),
-            reason: safeReason
+            name: studentName || nim,
+            reason: safeReason,
+            lockedAt: now
           })
         }).catch(() => {});
       }
@@ -4094,13 +4355,39 @@
       const effectivePlayerId = (roomPlayer && roomPlayer.id) || roughPid || (nim ? 'nim_' + nim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56) : '');
       const studentObj = App.students.list.find(s => normalizeNimClient(s.nim) === nim);
       const displayName = (studentObj && studentObj.name) || (roomPlayer && roomPlayer.name) || nim || 'Mahasiswa';
+      const targetPin = App.room.pin || (studentObj && studentObj.lockedPin) || '';
 
       openModal(
         `Buka Blokir & Reset Akun ${displayName}?`,
         `Akun ${displayName}${nim ? ` (NIM ${nim})` : ''} akan dibuka kembali dari status terblokir dengan kondisi seluruh jawaban tetap tereset (0 terjawab). Mahasiswa dapat login kembali untuk mengerjakan ujian dari awal.`,
         async () => {
-          // 1. Reset & buka kunci di server Express
-          if (App.adminToken && nim) {
+          // 1. Reset & buka kunci di Cloud Firestore (liveRooms player & students/{nim})
+          let cloudResult = { ok: true, playerUnlocked: false, studentUnlocked: false, studentStillLocked: false, needsGoogleAuth: false };
+          const fb = window.QuranCbtFirebase;
+          if (fb && typeof fb.hostUnlockPlayerAccount === 'function') {
+            try {
+              const res = await fb.hostUnlockPlayerAccount(targetPin, effectivePlayerId, nim);
+              if (res && typeof res === 'object') {
+                cloudResult = res;
+              }
+            } catch (err) {
+              console.warn('Gagal membuka kunci akun di Firestore:', err);
+            }
+          }
+
+          // Jika dokumen students/{nim} di Cloud Firestore masih terkunci karena butuh akun Google Admin (beda perangkat/sesi lama), beri peringatan jelas!
+          if (cloudResult.studentStillLocked && cloudResult.needsGoogleAuth) {
+            SoundFX.wrong();
+            showToast(
+              `Akun ${displayName} masih terkunci di Cloud Firestore. Klik "Hubungkan Google Firebase" di Dashboard Dosen agar pembukaan blokir tersinkron ke perangkat mahasiswa.`,
+              'error'
+            );
+            render();
+            return;
+          }
+
+          // 2. Reset & buka kunci di server Express
+          if (App.adminToken && nim && !httpRoomsDisabled) {
             try {
               const res = await fetch(`/api/students/${encodeURIComponent(nim)}/unlock`, {
                 method: 'POST',
@@ -4115,19 +4402,10 @@
             } catch (err) {}
           }
 
-          // 2. Reset & buka kunci di Cloud Firestore (liveRooms player & students/{nim})
-          const fb = window.QuranCbtFirebase;
-          if (fb && typeof fb.hostUnlockPlayerAccount === 'function') {
-            try {
-              await fb.hostUnlockPlayerAccount(App.room.pin || '', effectivePlayerId, nim);
-            } catch (err) {
-              console.warn('Gagal membuka kunci akun di Firestore:', err);
-            }
-          }
-
           // 3. Perbarui state lokal, daftar mahasiswa, & log notifikasi pelanggaran
           if (nim) {
             setLocalStudentLock(nim, false);
+            clearPendingStudentViolation(nim);
             const sIdx = App.students.list.findIndex(s => normalizeNimClient(s.nim) === nim);
             if (sIdx >= 0) {
               App.students.list[sIdx] = {
@@ -4190,29 +4468,57 @@
         `Buka Blokir Semua Akun (${totalLocked} Mahasiswa)?`,
         `Seluruh ${totalLocked} akun mahasiswa yang sedang terblokir akan dibuka kembali dan jawaban tetap tereset (0 terjawab) agar dapat login kembali. Lanjutkan?`,
         async () => {
-          if (App.adminToken) {
-            try {
-              const res = await fetch('/api/students/unlock-all', {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${App.adminToken}` }
-              });
-              if (res.ok) {
-                const data = await res.json().catch(() => null);
-                if (data && Array.isArray(data.students)) {
-                  mergeStudentsIntoState(data.students, false);
-                }
-              }
-            } catch (err) {}
-          }
-
           const fb = window.QuranCbtFirebase;
-          const unlockTasks = [];
+          const cloudResults = [];
 
           for (const entry of mergedLocked) {
             const nim = normalizeNimClient(entry.nim || '');
             const pid = entry.playerId || (nim ? 'nim_' + nim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56) : '');
+            const targetPin = App.room.pin || entry.lockedPin || '';
+            let res = { ok: true, studentStillLocked: false, needsGoogleAuth: false };
+            if (fb && typeof fb.hostUnlockPlayerAccount === 'function') {
+              try {
+                const r = await fb.hostUnlockPlayerAccount(targetPin, pid, nim);
+                if (r && typeof r === 'object') res = r;
+              } catch (err) {}
+            }
+            cloudResults.push({ entry, nim, pid, res });
+          }
+
+          const needAuthList = cloudResults.filter(x => x.res.studentStillLocked && x.res.needsGoogleAuth);
+          const unlockedItems = cloudResults.filter(x => !(x.res.studentStillLocked && x.res.needsGoogleAuth));
+
+          if (App.adminToken && !httpRoomsDisabled) {
+            if (needAuthList.length === 0) {
+              try {
+                const res = await fetch('/api/students/unlock-all', {
+                  method: 'POST',
+                  headers: { 'Authorization': `Bearer ${App.adminToken}` }
+                });
+                if (res.ok) {
+                  const data = await res.json().catch(() => null);
+                  if (data && Array.isArray(data.students)) {
+                    mergeStudentsIntoState(data.students, false);
+                  }
+                }
+              } catch (err) {}
+            } else {
+              for (const item of unlockedItems) {
+                if (!item.nim) continue;
+                try {
+                  await fetch(`/api/students/${encodeURIComponent(item.nim)}/unlock`, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${App.adminToken}` }
+                  });
+                } catch (err) {}
+              }
+            }
+          }
+
+          for (const { nim, pid } of unlockedItems) {
             if (nim) {
               setLocalStudentLock(nim, false);
+              clearPendingStudentViolation(nim);
               const idx = App.students.list.findIndex(s => normalizeNimClient(s.nim) === nim);
               if (idx >= 0) {
                 App.students.list[idx] = {
@@ -4242,26 +4548,30 @@
               rp.submitted = false;
               rp.submittedAt = 0;
             }
-            if (fb && typeof fb.hostUnlockPlayerAccount === 'function') {
-              unlockTasks.push(
-                fb.hostUnlockPlayerAccount(App.room.pin || entry.lockedPin || '', pid, nim).catch(() => {})
-              );
-            }
+            App.hostViolationLog.forEach(log => {
+              if ((nim && log.nim === nim) || (pid && log.playerId === pid)) {
+                log.resolved = true;
+              }
+            });
           }
 
-          App.hostViolationLog.forEach(item => {
-            item.resolved = true;
-          });
           saveStudentsToLocal(App.students.list);
-          await Promise.all(unlockTasks);
 
           if (App.room.pin) {
             broadcastEvent('ROOM_SYNC', App.room);
           }
 
-          SoundFX.correct();
           updateHostBlockedHeaderBadge();
-          showToast(`${totalLocked} akun mahasiswa terblokir berhasil dibuka & direset!`, 'success');
+          if (needAuthList.length > 0) {
+            SoundFX.wrong();
+            showToast(
+              `${unlockedItems.length} akun dibuka, namun ${needAuthList.length} akun masih terkunci di Cloud Firestore. Hubungkan Google Firebase di Dashboard Dosen untuk membukanya.`,
+              'error'
+            );
+          } else {
+            SoundFX.correct();
+            showToast(`${unlockedItems.length} akun mahasiswa terblokir berhasil dibuka & direset!`, 'success');
+          }
           if (App.screen === 'HOST_QUESTION') {
             updateHostMonitorUI();
           } else {
@@ -4597,6 +4907,7 @@
         wsTickCounter++;
         if (wsTickCounter % 5 === 0) {
           broadcastEvent('ROOM_SYNC', App.room, { skipHttp: true });
+          hostRefreshBlockedAndPlayers(true);
         }
 
         if (App.room.timeLeft <= 0) {
@@ -5478,6 +5789,11 @@
 
       let studentRecord = null;
       try {
+        // Jika sebelumnya HP/browser sempat terhenti saat mengirim laporan minimize, tuntaskan sinkronisasi pelanggaran terlebih dahulu
+        const pendingViol = loadPendingStudentViolation();
+        if (pendingViol && normalizeNimClient(pendingViol.nim) === cleanNim) {
+          await flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
+        }
         // Langkah 1: Verifikasi NIM terhadap Data Mahasiswa yang diinput/diunggah Dosen
         studentRecord = await lookupRegisteredStudentByNim(cleanNim);
       } finally {
@@ -6105,7 +6421,7 @@
       const playerId = App.me.id || '';
       const nim = normalizeNimClient(App.me.nim || '');
       const studentName = App.me.name || 'Mahasiswa';
-      const viaFirestore = Boolean(App.me.usingFirestore);
+      const className = App.me.className || '';
       const lockedAt = Date.now();
       const reason = triggerSource === 'blur'
         ? 'Terdeteksi minimize jendela atau berpindah ke aplikasi lain saat ujian berlangsung.'
@@ -6116,25 +6432,49 @@
       clearPlayerSession();
       resetStudentExamState();
 
-      // 2. Tandai penguncian lokal sebagai lapisan cadangan
+      // 2. Tandai penguncian lokal & simpan antrean pelanggaran persisten (agar otomatis terkirim ulang saat HP bangun jika jaringan sempat dibekukan OS)
       if (nim) {
         setLocalStudentLock(nim, true, { reason, lockedAt, pin });
+        savePendingStudentViolation({
+          pin,
+          playerId,
+          nim,
+          name: studentName,
+          className,
+          reason,
+          lockedAt,
+          syncedFirestore: false,
+          syncedServer: false
+        });
       }
 
-      // 3. Laporkan pelanggaran, reset jawaban ke 0 & kunci akun di Cloud Firestore + Express + WS
-      if (window.QuranCbtFirebase && typeof window.QuranCbtFirebase.playerReportMinimizeViolation === 'function' && pin && playerId) {
-        window.QuranCbtFirebase.playerReportMinimizeViolation(pin, playerId, nim, reason).catch(() => {});
-      }
-
+      // 3. Kirim sinyal instan tahan-background via sendBeacon + WS + Cloud Firestore (dengan retry otomatis)
       if (nim && !httpRoomsDisabled) {
+        const beaconPayload = JSON.stringify({
+          pin,
+          playerId,
+          name: studentName,
+          className,
+          reason,
+          lockedAt
+        });
+        let sentBeacon = false;
         try {
-          fetch(`/api/students/${encodeURIComponent(nim)}/lock`, {
-            method: 'POST',
-            keepalive: true,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pin, playerId, reason })
-          }).catch(() => {});
+          if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+            const blob = new Blob([beaconPayload], { type: 'application/json' });
+            sentBeacon = navigator.sendBeacon(`/api/students/${encodeURIComponent(nim)}/lock`, blob);
+          }
         } catch (err) {}
+        if (!sentBeacon) {
+          try {
+            fetch(`/api/students/${encodeURIComponent(nim)}/lock`, {
+              method: 'POST',
+              keepalive: true,
+              headers: { 'Content-Type': 'application/json' },
+              body: beaconPayload
+            }).catch(() => {});
+          } catch (err) {}
+        }
       }
 
       broadcastEvent('PLAYER_VIOLATION', {
@@ -6145,6 +6485,9 @@
         reason,
         lockedAt
       });
+
+      // Jalankan flush Cloud Firestore & Express secara paralel sebelum memutus listener lokal
+      flushPendingStudentViolation({ waitForFirebase: false }).catch(() => {});
 
       // 4. Logout otomatis & kembalikan ke halaman login dengan pemberitahuan akun terkunci
       clearTimers();
@@ -6183,6 +6526,13 @@
         clearTimeout(pendingVisibilityViolationTimer);
         pendingVisibilityViolationTimer = null;
       }
+      if (document.visibilityState === 'visible') {
+        // Saat mahasiswa kembali membuka aplikasi/browser (terutama di HP), pastikan pelanggaran yang tertunda langsung terkirim ke dashboard Dosen
+        if (loadPendingStudentViolation()) {
+          flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
+        }
+        return;
+      }
       if (isPageUnloading) return;
       if (document.visibilityState === 'hidden') {
         pendingVisibilityViolationTimer = setTimeout(() => {
@@ -6191,7 +6541,7 @@
           if (document.visibilityState === 'hidden') {
             handleStudentMinimizeViolation('visibilitychange');
           }
-        }, 350);
+        }, 180);
       }
     });
 
@@ -6199,6 +6549,15 @@
       if (pendingBlurViolationTimer) {
         clearTimeout(pendingBlurViolationTimer);
         pendingBlurViolationTimer = null;
+      }
+      if (loadPendingStudentViolation()) {
+        flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
+      }
+    });
+
+    window.addEventListener('online', () => {
+      if (loadPendingStudentViolation()) {
+        flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
       }
     });
 
@@ -6214,7 +6573,7 @@
         if (!document.hasFocus() || document.visibilityState === 'hidden') {
           handleStudentMinimizeViolation('blur');
         }
-      }, 1200);
+      }, 1000);
     });
 
     function scheduleStudentProgressSync() {
@@ -8322,7 +8681,7 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button type="button" onclick="loadStudentRoster()"
+              <button type="button" onclick="hostRefreshBlockedAndPlayers(false)"
                 class="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs sm:text-sm font-bold transition whitespace-nowrap">
                 🔄 Segarkan Status
               </button>
@@ -8356,11 +8715,19 @@
 
           <!-- Daftar Akun Mahasiswa Terblokir Saat Ini -->
           <div class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Daftar Akun Mahasiswa Terblokir</h3>
                 <p class="text-xs text-slate-500">Setelah dibuka, mahasiswa dapat login ulang menggunakan NIM dengan seluruh jawaban mulai dari 0.</p>
               </div>
+              <form onsubmit="hostManualUnlockByNim(event)" class="flex items-center gap-2 shrink-0">
+                <input id="host-manual-unlock-nim" type="text" placeholder="Reset cepat via NIM..." maxlength="32"
+                  class="w-44 sm:w-52 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 focus:border-teal-500 focus:bg-white outline-none text-xs font-mono font-bold text-slate-800" />
+                <button type="submit"
+                  class="min-h-[36px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold transition whitespace-nowrap">
+                  🔓 Reset NIM
+                </button>
+              </form>
             </div>
 
             ${lockedList.length === 0 ? `
@@ -10609,6 +10976,9 @@
       loadSavedPacks();
       connectRealtimeSocket();
       initFirebaseBridge();
+      if (loadPendingStudentViolation()) {
+        flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
+      }
       const restored = await restorePersistedSession();
       if (!restored && !checkSecretHostRoute()) {
         render();
