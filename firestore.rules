@@ -237,6 +237,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'pin', 'hostUid', 'packId', 'packTitle', 'timePerQuestion',
+          'objPoints', 'isianPoints',
           'phase', 'closeReason', 'currentQIndex', 'totalQuestions',
           'timeLeft', 'questionStartTime', 'hasQuestion', 'qType',
           'qPrompt', 'qArabic', 'qOptions', 'qWords', 'qShuffledWords',
@@ -248,6 +249,8 @@ service cloud.firestore {
         isValidShortId(data.packId) &&
         data.packTitle is string && data.packTitle.size() >= 1 && data.packTitle.size() <= 160 &&
         data.timePerQuestion is int && data.timePerQuestion >= 60 && data.timePerQuestion <= 10800 &&
+        (!('objPoints' in data) || ((data.objPoints is int || data.objPoints is float) && data.objPoints >= 0 && data.objPoints <= 1000)) &&
+        (!('isianPoints' in data) || ((data.isianPoints is int || data.isianPoints is float) && data.isianPoints >= 0 && data.isianPoints <= 1000)) &&
         data.phase is string && data.phase in ['LOBBY', 'QUESTION', 'LEADERBOARD', 'FINAL', 'CLOSED'] &&
         data.closeReason is string && data.closeReason.size() >= 0 && data.closeReason.size() <= 200 &&
         data.currentQIndex is int && data.currentQIndex >= -1 && data.currentQIndex <= 200 &&
@@ -710,10 +713,11 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isVerifiedRoomHost(pin) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'packId', 'packTitle', 'timePerQuestion', 'phase', 'closeReason',
-          'currentQIndex', 'totalQuestions', 'timeLeft', 'questionStartTime',
-          'hasQuestion', 'qType', 'qPrompt', 'qArabic', 'qOptions',
-          'qWords', 'qShuffledWords', 'qCorrect', 'qExplanation', 'updatedAt'
+          'packId', 'packTitle', 'timePerQuestion', 'objPoints', 'isianPoints',
+          'phase', 'closeReason', 'currentQIndex', 'totalQuestions', 'timeLeft',
+          'questionStartTime', 'hasQuestion', 'qType', 'qPrompt', 'qArabic',
+          'qOptions', 'qWords', 'qShuffledWords', 'qCorrect', 'qExplanation',
+          'updatedAt'
         ]);
 
       allow delete: if isVerifiedSignedIn() &&

@@ -58,6 +58,16 @@
           <span id="host-blocked-badge" class="px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-black tabular-nums">0</span>
         </button>
 
+        <button id="fullscreen-toggle-btn" type="button" onclick="toggleAppFullscreen()" title="Layar Penuh (Fullscreen)" aria-label="Layar Penuh"
+          class="min-h-[40px] min-w-[40px] w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200/80 text-slate-700 transition text-sm font-semibold flex items-center justify-center shrink-0">
+          <svg id="fullscreen-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
+
         <button id="sound-toggle-btn" type="button" onclick="toggleSound()" title="Aktif/Nonaktifkan Suara" aria-label="Aktif atau Nonaktifkan Suara"
           class="min-h-[40px] min-w-[40px] w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200/80 text-slate-700 transition text-sm font-semibold flex items-center justify-center shrink-0">
           <span id="sound-icon">🔊</span>
@@ -2032,6 +2042,8 @@
       newSessionForm: {
         label: '',
         durationSec: 3600,
+        objPoints: 1,
+        isianPoints: 2.5,
         mode: 'same', // 'same' | 'manual' | 'ai'
         sourcePackId: 'sq_pack1',
         newPackTitle: '',
@@ -2060,6 +2072,8 @@
         pin: '',
         packId: 'sq_pack1',
         timePerQuestion: 3600, // Total durasi seluruh ujian CBT (dalam detik, default 60 menit untuk 70 soal)
+        objPoints: 1,          // Bobot nilai per soal objektif (PG / Benar-Salah / Susun)
+        isianPoints: 2.5,      // Bobot nilai per soal isian singkat
         phase: 'LOBBY', // LOBBY, QUESTION, LEADERBOARD, FINAL
         currentQIndex: 0,
         questions: [],  // Seluruh soal CBT yang dibuka sekaligus saat Dosen menekan Mulai Ujian
@@ -2585,6 +2599,86 @@
       });
     }
 
+    function sanitizePointWeight(raw, fallback = 1) {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) return fallback;
+      return Math.round(Math.min(1000, n) * 100) / 100;
+    }
+
+    function formatScoreNum(val) {
+      const rounded = Math.round((Number(val) || 0) * 100) / 100;
+      return Number.isInteger(rounded) ? String(rounded) : String(rounded).replace('.', ',');
+    }
+
+    function getQuestionBreakdownCounts(questionsList, packId = '') {
+      let source = Array.isArray(questionsList) && questionsList.length > 0 && questionsList.some(q => q && q.q)
+        ? questionsList
+        : (packId && QUIZ_PACKS[packId] && Array.isArray(QUIZ_PACKS[packId].questions) ? QUIZ_PACKS[packId].questions : []);
+      let objCount = 0;
+      let isianCount = 0;
+      source.forEach(q => {
+        if (!q) return;
+        if (getQuestionType(q) === 'isian') isianCount++;
+        else objCount++;
+      });
+      return { objCount, isianCount, totalQ: objCount + isianCount };
+    }
+
+    function getDefaultScoringForPack(packId) {
+      const { objCount, isianCount } = getQuestionBreakdownCounts([], packId);
+      if (objCount === 50 && isianCount === 20) {
+        return { objPoints: 1, isianPoints: 2.5 };
+      }
+      if (objCount > 0 && isianCount === 0) {
+        return { objPoints: Math.round((100 / objCount) * 100) / 100, isianPoints: 2 };
+      }
+      if (objCount === 0 && isianCount > 0) {
+        return { objPoints: 1, isianPoints: Math.round((100 / isianCount) * 100) / 100 };
+      }
+      if (objCount > 0 && isianCount > 0) {
+        const balancedIsian = Math.round(((100 - objCount) / isianCount) * 100) / 100;
+        if (balancedIsian > 0 && balancedIsian <= 20 && Number.isInteger(balancedIsian * 2)) {
+          return { objPoints: 1, isianPoints: balancedIsian };
+        }
+      }
+      return { objPoints: 1, isianPoints: 2 };
+    }
+
+    function getRoomScoringConfig(room = App.room) {
+      const target = room || App.room || {};
+      const defaults = getDefaultScoringForPack(target.packId || 'sq_pack1');
+      const objPoints = typeof target.objPoints === 'number' && Number.isFinite(target.objPoints) && target.objPoints >= 0
+        ? sanitizePointWeight(target.objPoints, defaults.objPoints)
+        : defaults.objPoints;
+      const isianPoints = typeof target.isianPoints === 'number' && Number.isFinite(target.isianPoints) && target.isianPoints >= 0
+        ? sanitizePointWeight(target.isianPoints, defaults.isianPoints)
+        : defaults.isianPoints;
+      const { objCount, isianCount, totalQ } = getQuestionBreakdownCounts(target.questions, target.packId);
+      const effectiveTotal = totalQ || Number(target.totalQuestions) || 0;
+      const rawMax = objCount * objPoints + isianCount * isianPoints;
+      const maxScore = rawMax > 0 ? Math.round(rawMax * 100) / 100 : (effectiveTotal > 0 ? Math.round(effectiveTotal * objPoints * 100) / 100 : 100);
+      return { objPoints, isianPoints, objCount, isianCount, totalQ: effectiveTotal, maxScore };
+    }
+
+    function getPlayerDisplayScore(player, room = App.room) {
+      if (!player) return 0;
+      const rawScore = Number(player.score);
+      if (Number.isFinite(rawScore) && (player.submitted || rawScore > 0)) {
+        return Math.max(0, Math.round(rawScore));
+      }
+      const cfg = getRoomScoringConfig(room);
+      const totalQ = Math.max(1, cfg.totalQ || 1);
+      return Math.round(((Number(player.correctCount) || 0) / totalQ) * (cfg.maxScore || 100));
+    }
+
+    function getScoreBadgeClasses(scoreVal, maxScore = 100) {
+      const denom = maxScore > 0 ? maxScore : 100;
+      const pct = (Number(scoreVal) || 0) / denom * 100;
+      if (pct >= 75) return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+      if (pct >= 55) return 'bg-amber-50 text-amber-700 border border-amber-200';
+      return 'bg-rose-50 text-rose-700 border border-rose-200';
+    }
+
     function clearPodiumCeremonyTimers() {
       if (App.podiumCeremony && Array.isArray(App.podiumCeremony.timers)) {
         App.podiumCeremony.timers.forEach(t => clearTimeout(t));
@@ -2991,6 +3085,8 @@
             pin: String(s.room.pin),
             packId: s.room.packId || 'sq_pack1',
             timePerQuestion: Number(s.room.timePerQuestion) || 3600,
+            objPoints: sanitizePointWeight(s.room.objPoints, getDefaultScoringForPack(s.room.packId || 'sq_pack1').objPoints),
+            isianPoints: sanitizePointWeight(s.room.isianPoints, getDefaultScoringForPack(s.room.packId || 'sq_pack1').isianPoints),
             phase: s.room.phase || 'LOBBY',
             currentQIndex: Number(s.room.currentQIndex) || 0,
             players: serializeCompactHostPlayers(s.room.players),
@@ -3670,14 +3766,23 @@
       try { localStorage.removeItem(STORAGE_ROOM_KEY); } catch (e) {}
     }
 
-    function createHostSessionEntry({ id, label, packId = 'sq_pack1', timePerQuestion = 3600, pin, phase = 'LOBBY', currentQIndex = 0, players = [], questionStartTime = 0, timeLeft }) {
+    function createHostSessionEntry({ id, label, packId = 'sq_pack1', timePerQuestion = 3600, objPoints, isianPoints, pin, phase = 'LOBBY', currentQIndex = 0, players = [], questionStartTime = 0, timeLeft }) {
       const safePackId = QUIZ_PACKS[packId] ? packId : 'sq_pack1';
       const safeDuration = Math.max(60, Math.min(10800, Number(timePerQuestion) || 3600));
       const computedTimeLeft = typeof timeLeft === 'number' ? Math.max(0, timeLeft) : safeDuration;
+      const defaultScoring = getDefaultScoringForPack(safePackId);
+      const safeObjPts = typeof objPoints === 'number' && Number.isFinite(objPoints) && objPoints >= 0
+        ? sanitizePointWeight(objPoints, defaultScoring.objPoints)
+        : defaultScoring.objPoints;
+      const safeIsianPts = typeof isianPoints === 'number' && Number.isFinite(isianPoints) && isianPoints >= 0
+        ? sanitizePointWeight(isianPoints, defaultScoring.isianPoints)
+        : defaultScoring.isianPoints;
       const room = {
         pin: String(pin || generateUniquePin()),
         packId: safePackId,
         timePerQuestion: safeDuration,
+        objPoints: safeObjPts,
+        isianPoints: safeIsianPts,
         phase: phase || 'LOBBY',
         currentQIndex: Number(currentQIndex) || 0,
         questions: prepareQuestions(safePackId),
@@ -3737,9 +3842,12 @@
       }
       const nextNum = (Array.isArray(App.sessions) ? App.sessions.length : 0) + 1;
       const activePackId = (App.room && QUIZ_PACKS[App.room.packId]) ? App.room.packId : 'sq_pack1';
+      const currentScoring = getRoomScoringConfig(App.room);
       App.newSessionForm = {
         label: `Sesi ${nextNum}`,
         durationSec: (App.room && Number(App.room.timePerQuestion)) || 3600,
+        objPoints: currentScoring.objPoints,
+        isianPoints: currentScoring.isianPoints,
         mode: 'same',
         sourcePackId: activePackId,
         newPackTitle: `Paket Soal Sesi ${nextNum}`,
@@ -3822,10 +3930,19 @@
       showToast(`Menerbitkan PIN baru yang berbeda untuk ${label}...`, 'info');
       const newPin = await allocateUniqueRoomPin();
 
+      const newObjPtsEl = document.getElementById('new-session-obj-points');
+      const newIsianPtsEl = document.getElementById('new-session-isian-points');
+      const formObjPts = sanitizePointWeight(newObjPtsEl ? newObjPtsEl.value : App.newSessionForm.objPoints, 1);
+      const formIsianPts = sanitizePointWeight(newIsianPtsEl ? newIsianPtsEl.value : App.newSessionForm.isianPoints, 2.5);
+      App.newSessionForm.objPoints = formObjPts;
+      App.newSessionForm.isianPoints = formIsianPts;
+
       const newSess = createHostSessionEntry({
         label,
         packId: targetPackId,
         timePerQuestion: durationSec,
+        objPoints: formObjPts,
+        isianPoints: formIsianPts,
         pin: newPin,
         phase: 'LOBBY'
       });
@@ -3912,6 +4029,8 @@
           label: s.label || `Sesi ${idx + 1}`,
           packId,
           timePerQuestion: Number(r.timePerQuestion) || 3600,
+          objPoints: typeof r.objPoints === 'number' ? r.objPoints : undefined,
+          isianPoints: typeof r.isianPoints === 'number' ? r.isianPoints : undefined,
           pin: String(r.pin),
           phase: r.phase || 'LOBBY',
           currentQIndex: Number(r.currentQIndex) || 0,
@@ -4021,6 +4140,8 @@
                 pin: r.pin,
                 packId: r.packId || 'sq_pack1',
                 timePerQuestion: Number(r.timePerQuestion) || 3600,
+                objPoints: typeof r.objPoints === 'number' ? r.objPoints : undefined,
+                isianPoints: typeof r.isianPoints === 'number' ? r.isianPoints : undefined,
                 phase: r.phase || 'LOBBY',
                 currentQIndex: Number(r.currentQIndex) || 0,
                 players: [],
@@ -5614,6 +5735,86 @@
       render();
     }
 
+    let hostScoringSyncTimer = null;
+    function updateHostScoringSummaryDOM() {
+      const el = document.getElementById('host-scoring-summary');
+      if (!el) return;
+      const cfg = getRoomScoringConfig(App.room);
+      const isExact100 = Math.abs(cfg.maxScore - 100) < 0.01;
+      el.className = `rounded-xl px-3 py-2 text-[11px] font-bold border tabular-nums ${isExact100 ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`;
+      el.innerHTML = `
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span>${cfg.objCount} Obj × ${formatScoreNum(cfg.objPoints)} + ${cfg.isianCount} Isian × ${formatScoreNum(cfg.isianPoints)}</span>
+          <span class="font-black ${isExact100 ? 'text-emerald-700' : 'text-teal-800'}">Maks: ${formatScoreNum(cfg.maxScore)} poin</span>
+        </div>
+      `;
+    }
+
+    function hostUpdateScoringInput(field, rawValue, immediateSync = false) {
+      const parsed = Number(String(rawValue ?? '').replace(',', '.'));
+      if (!Number.isFinite(parsed) || parsed < 0) return;
+      const safeVal = sanitizePointWeight(parsed, field === 'isian' ? 2.5 : 1);
+      if (field === 'obj') {
+        App.room.objPoints = safeVal;
+      } else {
+        App.room.isianPoints = safeVal;
+      }
+      updateHostScoringSummaryDOM();
+      saveHostRoomState();
+      if (hostScoringSyncTimer) {
+        clearTimeout(hostScoringSyncTimer);
+        hostScoringSyncTimer = null;
+      }
+      if (immediateSync) {
+        syncRoomToAll({ cloud: true });
+      } else {
+        hostScoringSyncTimer = setTimeout(() => {
+          hostScoringSyncTimer = null;
+          syncRoomToAll({ cloud: true });
+        }, 700);
+      }
+    }
+
+    function hostApplyScoringPreset(objPts, isianPts) {
+      SoundFX.click();
+      App.room.objPoints = sanitizePointWeight(objPts, 1);
+      App.room.isianPoints = sanitizePointWeight(isianPts, 2.5);
+      syncRoomToAll({ cloud: true });
+      render();
+      const cfg = getRoomScoringConfig(App.room);
+      showToast(`Bobot nilai diatur: Objektif ${formatScoreNum(cfg.objPoints)} · Isian ${formatScoreNum(cfg.isianPoints)} (Maks ${formatScoreNum(cfg.maxScore)}).`, 'success');
+    }
+
+    function hostAutoScaleScoring100() {
+      SoundFX.click();
+      const cfg = getRoomScoringConfig(App.room);
+      let nextObj = 1;
+      let nextIsian = 2;
+      if (cfg.objCount > 0 && cfg.isianCount === 0) {
+        nextObj = Math.round((100 / cfg.objCount) * 100) / 100;
+        nextIsian = 2;
+      } else if (cfg.objCount === 0 && cfg.isianCount > 0) {
+        nextObj = 1;
+        nextIsian = Math.round((100 / cfg.isianCount) * 100) / 100;
+      } else if (cfg.objCount > 0 && cfg.isianCount > 0) {
+        // Beri bobot soal isian 2.5x jika proporsional (seperti 50 obj + 20 isian = 100), atau hitung rata-rata seimbang = 100
+        if (cfg.objCount === 50 && cfg.isianCount === 20) {
+          nextObj = 1;
+          nextIsian = 2.5;
+        } else {
+          const unit = 100 / (cfg.objCount + cfg.isianCount * 2);
+          nextObj = Math.round(unit * 100) / 100;
+          nextIsian = Math.round(((100 - nextObj * cfg.objCount) / cfg.isianCount) * 100) / 100;
+        }
+      }
+      App.room.objPoints = sanitizePointWeight(nextObj, 1);
+      App.room.isianPoints = sanitizePointWeight(nextIsian, 2.5);
+      syncRoomToAll({ cloud: true });
+      render();
+      const updated = getRoomScoringConfig(App.room);
+      showToast(`Skala otomatis 100 diterapkan: Objektif ${formatScoreNum(updated.objPoints)} · Isian ${formatScoreNum(updated.isianPoints)}.`, 'success');
+    }
+
     function hostAddBots(count = 5) {
       SoundFX.join();
       let added = 0;
@@ -5865,12 +6066,19 @@
       const bucket = sess && Array.isArray(sess.botTimeouts) ? sess.botTimeouts : App.botTimeouts;
 
       const maxSimWindowMs = Math.min(Math.max(15000, targetRoom.timePerQuestion * 220), 65000);
+      const roomScoring = getRoomScoringConfig(targetRoom);
       bots.forEach((bot) => {
         const botDurationMs = Math.floor(maxSimWindowMs * (0.45 + Math.random() * 0.5));
         const stepMs = Math.max(1200, Math.floor(botDurationMs / Math.max(1, totalQ)));
         let botCorrect = 0;
+        let botObjCorrect = 0;
+        let botIsianCorrect = 0;
         for (let i = 0; i < totalQ; i++) {
-          if (Math.random() < (bot.skill || 0.74)) botCorrect++;
+          if (Math.random() < (bot.skill || 0.74)) {
+            botCorrect++;
+            if (getQuestionType(targetRoom.questions[i]) === 'isian') botIsianCorrect++;
+            else botObjCorrect++;
+          }
         }
 
         for (let step = 1; step <= totalQ; step++) {
@@ -5881,7 +6089,7 @@
             const isActiveViewed = !sess || sess.id === App.activeSessionId;
             bot.answeredCount = step;
             if (isFinalStep) {
-              const nilai = Math.round((botCorrect / Math.max(1, totalQ)) * 100);
+              const nilai = Math.round(botObjCorrect * roomScoring.objPoints + botIsianCorrect * roomScoring.isianPoints);
               bot.correctCount = botCorrect;
               bot.score = nilai;
               bot.answerTimeLeft = targetRoom.timeLeft;
@@ -5926,9 +6134,13 @@
       if (!player || player.submitted) return;
 
       const totalQ = Math.max(1, targetRoom.questions.length);
+      const roomScoring = getRoomScoringConfig(targetRoom);
       player.answeredCount = Math.max(0, Math.min(totalQ, Math.floor(Number(payload.answeredCount) || 0)));
       player.correctCount = Math.max(0, Math.min(totalQ, Math.floor(Number(payload.correctCount) || 0)));
-      player.score = Math.max(0, Math.min(100, Math.floor(Number(payload.score) || Math.round((player.correctCount / totalQ) * 100))));
+      const incomingScore = Number(payload.score);
+      player.score = Number.isFinite(incomingScore) && incomingScore >= 0
+        ? Math.max(0, Math.min(1000000, Math.round(incomingScore)))
+        : Math.round((player.correctCount / totalQ) * (roomScoring.maxScore || 100));
       player.answerTimeLeft = Math.max(0, Math.floor(Number(payload.answerTimeLeft) || targetRoom.timeLeft));
       player.submitted = true;
       player.submittedAt = Number(payload.submittedAt) || Date.now();
@@ -7838,6 +8050,7 @@
         const sessionKey = `${targetPin}_${foundRoom.questionStartTime || 1}`;
         App.me.examSessionKey = sessionKey;
         App.me.examGuardArmedAt = Date.now();
+        tryEnterAppFullscreen();
         // Jika baru direset Dosen (answeredCount === 0), pastikan draft lokal bersih (mulai dari 0)
         if (existingRoomPlayer && (existingRoomPlayer.answeredCount || 0) === 0 && (existingRoomPlayer.violationCount || 0) > 0) {
           clearStudentExamDraftsForPlayer(studentPlayerId);
@@ -8121,13 +8334,36 @@
     }
 
     window.addEventListener('beforeunload', markPageReloading);
-    window.addEventListener('pagehide', markPageReloading);
+    window.addEventListener('pageshow', () => {
+      isPageUnloading = false;
+      if (loadPendingStudentViolation()) {
+        flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      if (isPageUnloading) return;
+      if (App.role === 'PLAYER' && App.screen === 'PLAYER_QUESTION' && App.room.phase === 'QUESTION' && !App.me.submitted) {
+        handleStudentMinimizeViolation('tab-switch');
+      }
+    });
     window.addEventListener('keydown', (e) => {
       const key = (e.key || '').toLowerCase();
       if (key === 'f5' || ((e.ctrlKey || e.metaKey) && key === 'r')) {
         markPageReloading();
+        return;
       }
-    });
+      // Blokir & deteksi pintasan keyboard untuk membuka tab baru / pindah tab / jendela baru saat ujian aktif
+      if (App.role === 'PLAYER' && App.screen === 'PLAYER_QUESTION' && App.room.phase === 'QUESTION' && !App.me.submitted) {
+        const mod = e.ctrlKey || e.metaKey;
+        const isTabShortcut =
+          (mod && (key === 't' || key === 'n' || key === 'w' || key === 'tab' || key === 'pageup' || key === 'pagedown')) ||
+          (e.altKey && key === 'tab');
+        if (isTabShortcut) {
+          try { e.preventDefault(); } catch (err) {}
+          handleStudentMinimizeViolation('new-tab');
+        }
+      }
+    }, true);
 
     function handleStudentMinimizeViolation(triggerSource = 'visibilitychange') {
       // Jangan memicu pelanggaran/auto-logout ketika halaman sedang direfresh/reload
@@ -8146,9 +8382,11 @@
       const studentName = App.me.name || 'Mahasiswa';
       const className = App.me.className || '';
       const lockedAt = Date.now();
-      const reason = triggerSource === 'blur'
-        ? 'Terdeteksi minimize jendela atau berpindah ke aplikasi lain saat ujian berlangsung.'
-        : 'Terdeteksi minimize / keluar dari tab layar ujian CBT.';
+      const reason = triggerSource === 'new-tab'
+        ? 'Terdeteksi membuka tab baru atau berpindah tab lain saat ujian berlangsung.'
+        : triggerSource === 'blur'
+          ? 'Terdeteksi berpindah tab/jendela lain atau meminimize aplikasi saat ujian berlangsung.'
+          : 'Terdeteksi membuka tab lain atau meminimize layar ujian CBT.';
 
       // 1. Reset total seluruh jawaban soal (memori & draft localStorage)
       clearStudentExamDraftsForPlayer(playerId);
@@ -8239,17 +8477,18 @@
 
       SoundFX.wrong();
       render();
-      showToast('⚠️ Terdeteksi minimize/keluar layar! Anda otomatis logout, seluruh jawaban direset, dan akun terkunci hingga direset Dosen.', 'error');
+      showToast('⚠️ Terdeteksi membuka tab lain / meminimize layar! Anda otomatis logout, seluruh jawaban direset, dan akun terkunci hingga direset Dosen.', 'error');
     }
 
-    // Listener anti-minimize / pindah tab / keluar aplikasi selama ujian CBT berlangsung
-    // (Refresh halaman diabaikan melalui flag isPageUnloading + jeda singkat agar klik tombol Reload tidak salah deteksi)
+    // Listener anti-buka-tab-lain / pindah tab / minimize / keluar aplikasi selama ujian CBT berlangsung
+    // (Refresh halaman diabaikan melalui flag isPageUnloading + jeda 80ms agar klik tombol Reload tidak salah deteksi)
     document.addEventListener('visibilitychange', () => {
       if (pendingVisibilityViolationTimer) {
         clearTimeout(pendingVisibilityViolationTimer);
         pendingVisibilityViolationTimer = null;
       }
       if (document.visibilityState === 'visible') {
+        isPageUnloading = false;
         // Saat mahasiswa kembali membuka aplikasi/browser (terutama di HP), pastikan pelanggaran yang tertunda langsung terkirim ke dashboard Dosen
         if (loadPendingStudentViolation()) {
           flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
@@ -8262,9 +8501,9 @@
           pendingVisibilityViolationTimer = null;
           if (isPageUnloading) return;
           if (document.visibilityState === 'hidden') {
-            handleStudentMinimizeViolation('visibilitychange');
+            handleStudentMinimizeViolation('tab-switch');
           }
-        }, 180);
+        }, 80);
       }
     });
 
@@ -8296,7 +8535,7 @@
         if (!document.hasFocus() || document.visibilityState === 'hidden') {
           handleStudentMinimizeViolation('blur');
         }
-      }, 1000);
+      }, 350);
     });
 
     function scheduleStudentProgressSync() {
@@ -8473,19 +8712,31 @@
 
       const questions = Array.isArray(App.room.questions) ? App.room.questions : [];
       const totalQ = questions.length;
+      const scoring = getRoomScoringConfig(App.room);
       let answeredCount = 0;
       let correctCount = 0;
+      let objTotal = 0;
+      let objCorrect = 0;
+      let isianTotal = 0;
+      let isianCorrect = 0;
 
       questions.forEach((qObj, idx) => {
+        const isIsian = getQuestionType(qObj) === 'isian';
+        if (isIsian) isianTotal++;
+        else objTotal++;
         if (isQuestionAnswered(idx)) {
           answeredCount++;
           if (isAnswerCorrect(qObj, App.me.answers[idx])) {
             correctCount++;
+            if (isIsian) isianCorrect++;
+            else objCorrect++;
           }
         }
       });
 
-      const nilai = totalQ > 0 ? Math.round((correctCount / totalQ) * 100) : 0;
+      const exactPoints = Math.round((objCorrect * scoring.objPoints + isianCorrect * scoring.isianPoints) * 100) / 100;
+      const nilai = Math.max(0, Math.min(1000000, Math.round(exactPoints)));
+      const maxScore = Math.round((objTotal * scoring.objPoints + isianTotal * scoring.isianPoints) * 100) / 100 || scoring.maxScore || 100;
       const remainingSec = Math.max(0, Math.floor(Number(App.room.timeLeft) || 0));
       const submittedAt = Date.now();
 
@@ -8493,6 +8744,14 @@
       App.me.submittedStats = {
         answeredCount,
         correctCount,
+        objTotal,
+        objCorrect,
+        isianTotal,
+        isianCorrect,
+        objPoints: scoring.objPoints,
+        isianPoints: scoring.isianPoints,
+        exactPoints,
+        maxScore,
         totalQ,
         nilai,
         score: nilai,
@@ -8534,8 +8793,8 @@
         SoundFX.correct();
         showToast(
           isAuto
-            ? `Waktu ujian habis! Jawaban Anda otomatis dikumpulkan (Nilai CBT: ${nilai}).`
-            : `Ujian CBT berhasil dikumpulkan! Nilai Anda: ${nilai}.`,
+            ? `Waktu ujian habis! Jawaban Anda otomatis dikumpulkan (Nilai CBT: ${nilai}/${formatScoreNum(maxScore)}).`
+            : `Ujian CBT berhasil dikumpulkan! Nilai Anda: ${nilai}/${formatScoreNum(maxScore)}.`,
           isAuto ? 'warn' : 'success'
         );
         render();
@@ -8606,6 +8865,7 @@
           App.me.examSessionKey = sessionKey;
           App.me.examGuardArmedAt = Date.now();
           App.me.isLockingOut = false;
+          tryEnterAppFullscreen();
           loadStudentExamDraft(sessionKey);
           SoundFX.start();
           App.screen = 'PLAYER_QUESTION';
@@ -9159,19 +9419,20 @@
 
     function renderFinalPodiumAndAllHTML(isHostView) {
       const sorted = getSortedPlayers();
+      const scoring = getRoomScoringConfig(App.room);
       const totalQ = Math.max(1, Array.isArray(App.room.questions) ? App.room.questions.length : (App.room.totalQuestions || 0));
       const packTitle = (QUIZ_PACKS[App.room.packId] && QUIZ_PACKS[App.room.packId].title) || App.room.packTitle || 'CBT Studi Qur\'an';
       const submittedTotal = sorted.filter(p => p.submitted).length;
       const avgNilai = sorted.length > 0
-        ? Math.round(sorted.reduce((sum, p) => sum + Math.round(((p.correctCount || 0) / totalQ) * 100), 0) / sorted.length)
+        ? Math.round(sorted.reduce((sum, p) => sum + getPlayerDisplayScore(p, App.room), 0) / sorted.length)
         : 0;
       const topNilai = sorted.length > 0
-        ? Math.round(((sorted[0].correctCount || 0) / totalQ) * 100)
+        ? getPlayerDisplayScore(sorted[0], App.room)
         : 0;
       const myIdx = sorted.findIndex(p => p.id === App.me.id);
       const myPlayer = myIdx >= 0 ? sorted[myIdx] : null;
       const myNilai = myPlayer
-        ? Math.round(((myPlayer.correctCount || 0) / totalQ) * 100)
+        ? getPlayerDisplayScore(myPlayer, App.room)
         : (App.me.submittedStats ? App.me.submittedStats.nilai : 0);
       const myCorrect = myPlayer
         ? (myPlayer.correctCount || 0)
@@ -9194,7 +9455,7 @@
                   Rekap Nilai CBT Studi Qur'an
                 </h2>
                 <p class="text-xs sm:text-sm text-slate-500">
-                  PIN Sesi: <strong class="text-slate-800 tabular-nums">${escapeHtml(App.room.pin || '-')}</strong> · ${totalQ} Soal · Durasi ${formatDurationLabel(App.room.timePerQuestion)}
+                  PIN Sesi: <strong class="text-slate-800 tabular-nums">${escapeHtml(App.room.pin || '-')}</strong> · ${totalQ} Soal · Durasi ${formatDurationLabel(App.room.timePerQuestion)} · Bobot: Objektif ×${formatScoreNum(scoring.objPoints)} · Isian ×${formatScoreNum(scoring.isianPoints)} (Maks ${formatScoreNum(scoring.maxScore)})
                 </p>
               </div>
 
@@ -9248,11 +9509,16 @@
               <div class="space-y-1">
                 <p class="text-xs font-extrabold uppercase tracking-wider text-teal-700">Hasil Pribadi Anda</p>
                 <h3 class="text-xl sm:text-2xl font-black text-slate-900">
-                  Nilai CBT: <span class="text-teal-700 tabular-nums">${myNilai}</span> / 100
+                  Nilai CBT: <span class="text-teal-700 tabular-nums">${myNilai}</span> / ${formatScoreNum(scoring.maxScore)}
                 </h3>
                 <p class="text-xs sm:text-sm text-slate-600 tabular-nums">
                   Benar <strong>${myCorrect}</strong> dari <strong>${totalQ}</strong> soal${myIdx >= 0 ? ` · Peringkat #${myIdx + 1} dari ${sorted.length}` : ''}
                 </p>
+                ${App.me.submittedStats && typeof App.me.submittedStats.objCorrect === 'number' ? `
+                  <p class="text-[11px] font-bold text-teal-800 tabular-nums">
+                    Objektif: ${App.me.submittedStats.objCorrect}/${App.me.submittedStats.objTotal} (×${formatScoreNum(scoring.objPoints)}) · Isian: ${App.me.submittedStats.isianCorrect}/${App.me.submittedStats.isianTotal} (×${formatScoreNum(scoring.isianPoints)})
+                  </p>
+                ` : ''}
               </div>
               ${Array.isArray(App.room.questions) && App.room.questions.length > 0 && App.room.questions[0].q ? `
                 <button type="button" onclick="playerToggleReview()" class="px-4 py-2.5 rounded-xl bg-white hover:bg-teal-700 hover:text-white border border-teal-300 text-teal-900 text-xs sm:text-sm font-extrabold transition shrink-0">
@@ -9270,7 +9536,7 @@
               <h3 class="text-lg sm:text-xl font-black text-slate-900">
                 Daftar Nilai Peserta (${sorted.length})
               </h3>
-              <p class="text-xs text-slate-500">Diurutkan berdasarkan Nilai CBT (0–100), jumlah jawaban benar, dan kecepatan pengumpulan.</p>
+              <p class="text-xs text-slate-500">Diurutkan berdasarkan Nilai CBT (Objektif ×${formatScoreNum(scoring.objPoints)} · Isian ×${formatScoreNum(scoring.isianPoints)} · Maks ${formatScoreNum(scoring.maxScore)}), jumlah benar, dan kecepatan pengumpulan.</p>
             </div>
 
             <div class="overflow-x-auto -mx-2 px-2">
@@ -9288,7 +9554,7 @@
                 <tbody class="divide-y divide-slate-100 text-xs sm:text-sm tabular-nums">
                   ${sorted.map((p, idx) => {
                     const isMe = p.id === App.me.id;
-                    const acc = Math.round(((p.correctCount || 0) / totalQ) * 100);
+                    const acc = getPlayerDisplayScore(p, App.room);
                     const answered = Math.min(totalQ, Math.max(0, Number(p.answeredCount) || 0));
                     const rankBadge = idx === 0 ? '🥇 1' : idx === 1 ? '🥈 2' : idx === 2 ? '🥉 3' : `#${idx + 1}`;
                     return `
@@ -9306,7 +9572,7 @@
                         <td class="py-3 px-2 sm:px-3 text-center font-semibold text-slate-600 whitespace-nowrap">${answered}/${totalQ}</td>
                         <td class="py-3 px-2 sm:px-3 text-center font-bold text-slate-800 whitespace-nowrap">${p.correctCount || 0}/${totalQ}</td>
                         <td class="py-3 px-2 sm:px-3 text-center">
-                          <span class="inline-block min-w-[44px] px-2.5 py-1 rounded-lg text-xs font-black ${acc >= 75 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : acc >= 55 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+                          <span class="inline-block min-w-[44px] px-2.5 py-1 rounded-lg text-xs font-black ${getScoreBadgeClasses(acc, scoring.maxScore)}">
                             ${acc}
                           </span>
                         </td>
@@ -9556,30 +9822,32 @@
 
     function copyFinalReport() {
       const sorted = getSortedPlayers();
+      const scoring = getRoomScoringConfig(App.room);
       const totalQ = Math.max(1, App.room.questions.length || App.room.totalQuestions || 0);
       const pack = QUIZ_PACKS[App.room.packId];
       const packTitle = (pack && pack.title) || App.room.packTitle || 'CBT Studi Qur\'an';
-      let text = `REKAP HASIL CBT STUDI QUR'AN — ${packTitle}\nPIN Ujian: ${App.room.pin}\nDurasi: ${formatDurationLabel(App.room.timePerQuestion)}\n====================================\n`;
+      let text = `REKAP HASIL CBT STUDI QUR'AN — ${packTitle}\nPIN Ujian: ${App.room.pin}\nDurasi: ${formatDurationLabel(App.room.timePerQuestion)}\nBobot Nilai: Objektif ×${formatScoreNum(scoring.objPoints)} | Isian ×${formatScoreNum(scoring.isianPoints)} (Skor Maks: ${formatScoreNum(scoring.maxScore)})\n====================================\n`;
       sorted.forEach((p, idx) => {
-        const acc = Math.round(((p.correctCount || 0) / totalQ) * 100);
+        const nilai = getPlayerDisplayScore(p, App.room);
         const ans = Math.min(totalQ, Math.max(0, Number(p.answeredCount) || 0));
         const nimInfo = p.nim ? ` [${p.nim}${p.className ? ` / ${p.className}` : ''}]` : '';
-        text += `${idx + 1}. ${p.name}${nimInfo} — Nilai CBT: ${acc} (Benar ${p.correctCount || 0}/${totalQ}, Terjawab ${ans}/${totalQ})\n`;
+        text += `${idx + 1}. ${p.name}${nimInfo} — Nilai CBT: ${nilai}/${formatScoreNum(scoring.maxScore)} (Benar ${p.correctCount || 0}/${totalQ}, Terjawab ${ans}/${totalQ})\n`;
       });
       copyTextToClipboard(text, 'Rekap nilai CBT');
     }
 
     function downloadFinalReportCsv() {
       const sorted = getSortedPlayers();
+      const scoring = getRoomScoringConfig(App.room);
       const totalQ = Math.max(1, App.room.questions.length || App.room.totalQuestions || 0);
       const pack = QUIZ_PACKS[App.room.packId];
       const packSlug = (pack && pack.id) || 'studi_quran';
       const csvEscape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
       const rows = [
-        ['Peringkat', 'NIM', 'Nama Mahasiswa', 'Kelas / Prodi', 'Terjawab', 'Benar', 'Total Soal', 'Nilai CBT (0-100)', 'Status']
+        ['Peringkat', 'NIM', 'Nama Mahasiswa', 'Kelas / Prodi', 'Terjawab', 'Benar', 'Total Soal', `Nilai CBT (Maks ${formatScoreNum(scoring.maxScore)})`, 'Bobot Objektif', 'Bobot Isian', 'Status']
       ];
       sorted.forEach((p, idx) => {
-        const nilai = Math.round(((p.correctCount || 0) / totalQ) * 100);
+        const nilai = getPlayerDisplayScore(p, App.room);
         const ans = Math.min(totalQ, Math.max(0, Number(p.answeredCount) || 0));
         rows.push([
           idx + 1,
@@ -9590,6 +9858,8 @@
           p.correctCount || 0,
           totalQ,
           nilai,
+          scoring.objPoints,
+          scoring.isianPoints,
           p.submitted ? 'Selesai' : 'Belum Kumpul'
         ]);
       });
@@ -9970,6 +10240,28 @@
                 </div>
               </div>
 
+              <!-- Pengaturan Nilai per Soal Objektif & Isian untuk Sesi Baru -->
+              <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-600">⚖️ Pengaturan Nilai per Soal (Objektif &amp; Isian)</label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label for="new-session-obj-points" class="block text-[11px] font-bold text-slate-600 mb-1">Nilai per Soal Objektif (PG / B-S / Susun)</label>
+                    <input id="new-session-obj-points" type="number" min="0" max="1000" step="0.5"
+                      value="${Number.isFinite(Number(f.objPoints)) ? Number(f.objPoints) : 1}"
+                      oninput="App.newSessionForm.objPoints = sanitizePointWeight(this.value, 1)"
+                      class="w-full py-2.5 px-3.5 rounded-xl bg-white border-2 border-slate-200 text-slate-900 font-black text-sm tabular-nums focus:outline-none focus:border-teal-600 transition" />
+                  </div>
+                  <div>
+                    <label for="new-session-isian-points" class="block text-[11px] font-bold text-slate-600 mb-1">Nilai per Soal Isian Singkat</label>
+                    <input id="new-session-isian-points" type="number" min="0" max="1000" step="0.5"
+                      value="${Number.isFinite(Number(f.isianPoints)) ? Number(f.isianPoints) : 2.5}"
+                      oninput="App.newSessionForm.isianPoints = sanitizePointWeight(this.value, 2.5)"
+                      class="w-full py-2.5 px-3.5 rounded-xl bg-white border-2 border-slate-200 text-slate-900 font-black text-sm tabular-nums focus:outline-none focus:border-teal-600 transition" />
+                  </div>
+                </div>
+                <p class="text-[11px] text-slate-500">Bobot nilai ini dapat diubah kembali kapan saja di ruang tunggu sesi sebelum menekan Mulai Ujian.</p>
+              </div>
+
               <!-- Pilihan Sumber Soal untuk Sesi Baru -->
               <div class="space-y-3">
                 <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-600">Pilih Jenis Soal untuk Sesi Ini</label>
@@ -10210,6 +10502,52 @@
                   Waktu berlaku untuk seluruh soal pada sesi ini. Mahasiswa bebas berpindah dan melewati soal yang sulit.
                 </p>
               </div>
+
+              <!-- Pengaturan Nilai Soal Objektif & Isian (Per Sesi) -->
+              ${(() => {
+                const cfg = getRoomScoringConfig(App.room);
+                const isExact100 = Math.abs(cfg.maxScore - 100) < 0.01;
+                return `
+                  <div class="pt-3 border-t border-slate-200 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <label class="block text-xs font-bold text-slate-700">⚖️ Setting Nilai Soal (Objektif &amp; Isian):</label>
+                      <button type="button" onclick="hostAutoScaleScoring100()"
+                        class="px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-[10px] font-black transition">
+                        Auto = 100
+                      </button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                      <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+                        <label for="host-obj-points-input" class="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">Objektif / Soal</label>
+                        <input id="host-obj-points-input" type="number" min="0" max="1000" step="0.5"
+                          value="${cfg.objPoints}"
+                          oninput="hostUpdateScoringInput('obj', this.value, false)"
+                          onchange="hostUpdateScoringInput('obj', this.value, true)"
+                          class="w-full py-1.5 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-900 font-black text-sm tabular-nums focus:outline-none focus:border-teal-600" />
+                      </div>
+                      <div class="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+                        <label for="host-isian-points-input" class="block text-[10px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">Isian / Soal</label>
+                        <input id="host-isian-points-input" type="number" min="0" max="1000" step="0.5"
+                          value="${cfg.isianPoints}"
+                          oninput="hostUpdateScoringInput('isian', this.value, false)"
+                          onchange="hostUpdateScoringInput('isian', this.value, true)"
+                          class="w-full py-1.5 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-900 font-black text-sm tabular-nums focus:outline-none focus:border-teal-600" />
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                      <button type="button" onclick="hostApplyScoringPreset(1, 2.5)" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1 · Isian 2,5</button>
+                      <button type="button" onclick="hostApplyScoringPreset(1, 2)" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1 · Isian 2</button>
+                      <button type="button" onclick="hostApplyScoringPreset(2, 5)" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 2 · Isian 5</button>
+                    </div>
+                    <div id="host-scoring-summary" class="rounded-xl px-3 py-2 text-[11px] font-bold border tabular-nums ${isExact100 ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}">
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <span>${cfg.objCount} Obj × ${formatScoreNum(cfg.objPoints)} + ${cfg.isianCount} Isian × ${formatScoreNum(cfg.isianPoints)}</span>
+                        <span class="font-black ${isExact100 ? 'text-emerald-700' : 'text-teal-800'}">Maks: ${formatScoreNum(cfg.maxScore)} poin</span>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })()}
             </div>
 
             <!-- Daftar Mahasiswa yang Sudah Masuk -->
@@ -11056,10 +11394,11 @@
         `;
       }
 
+      const scoring = getRoomScoringConfig(App.room);
       return list.map((p) => {
         const answered = Math.min(totalQ, Math.max(0, Number(p.answeredCount) || 0));
         const pct = Math.round((answered / totalQ) * 100);
-        const nilai = Math.round(((p.correctCount || 0) / totalQ) * 100);
+        const nilai = getPlayerDisplayScore(p, App.room);
         const isLocked = Boolean(p.locked && !p.submitted);
 
         return `
@@ -11085,7 +11424,7 @@
             </td>
             <td class="py-3 px-3 text-center whitespace-nowrap">
               ${isLocked
-                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 border border-rose-300 text-rose-800 text-xs font-extrabold" title="${escapeHtml(p.lockReason || 'Terdeteksi minimize')}">🔒 Terkunci${p.violationCount ? ` (${p.violationCount}x)` : ''}</span>`
+                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 border border-rose-300 text-rose-800 text-xs font-extrabold" title="${escapeHtml(p.lockReason || 'Terdeteksi membuka tab lain / minimize')}">🔒 Terkunci${p.violationCount ? ` (${p.violationCount}x)` : ''}</span>`
                 : p.submitted
                   ? '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold">✓ Selesai</span>'
                   : '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold"><span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>Mengerjakan</span>'}
@@ -11097,7 +11436,7 @@
                     🔓 Reset Akun
                   </button>`
                 : p.submitted
-                  ? `<span class="inline-block min-w-[44px] text-center px-2.5 py-1 rounded-lg font-black text-xs ${nilai >= 75 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : nilai >= 55 ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">${nilai}</span>`
+                  ? `<span class="inline-block min-w-[44px] text-center px-2.5 py-1 rounded-lg font-black text-xs ${getScoreBadgeClasses(nilai, scoring.maxScore)}">${nilai}</span>`
                   : '<span class="text-xs font-bold text-slate-400">—</span>'}
             </td>
           </tr>
@@ -11109,6 +11448,7 @@
       const pack = QUIZ_PACKS[App.room.packId];
       const packTitle = (pack && pack.title) || App.room.packTitle || 'CBT Studi Qur\'an';
       const activeSess = getActiveHostSession();
+      const scoring = getRoomScoringConfig(App.room);
       const totalPlayers = App.room.players.length;
       const submittedCount = App.room.players.filter(p => p.submitted).length;
       const lockedCount = App.room.players.filter(p => p.locked && !p.submitted).length;
@@ -11130,13 +11470,16 @@
                     ${escapeHtml(activeSess ? activeSess.label.toUpperCase() : 'SESI 1')} · UJIAN BERLANGSUNG
                   </span>
                   <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
-                    🛡️ Anti-Minimize Aktif
+                    🛡️ Anti-Tab Lain &amp; Minimize Aktif
+                  </span>
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-extrabold tabular-nums">
+                    ⚖️ Obj ×${formatScoreNum(scoring.objPoints)} · Isian ×${formatScoreNum(scoring.isianPoints)} (Maks ${formatScoreNum(scoring.maxScore)})
                   </span>
                   <span class="text-xs font-bold text-slate-500 tabular-nums">PIN ${escapeHtml(App.room.pin)}</span>
                 </div>
                 <h2 class="text-xl sm:text-2xl font-black text-slate-900">${escapeHtml(packTitle)}</h2>
                 <p class="text-xs sm:text-sm text-slate-500">
-                  Seluruh <strong>${totalQ} soal</strong> telah terbuka di perangkat mahasiswa. Jika mahasiswa minimize/keluar layar, akun otomatis terkunci dan jawaban direset hingga Anda menekan <strong>Reset Akun</strong>.
+                  Seluruh <strong>${totalQ} soal</strong> telah terbuka di perangkat mahasiswa. Jika mahasiswa membuka tab lain atau meminimize layar, akun otomatis terkunci dan jawaban direset hingga Anda menekan <strong>Reset Akun</strong>.
                 </p>
               </div>
 
@@ -11447,28 +11790,28 @@
       return `
         <div class="w-full max-w-3xl mx-auto space-y-4 sm:space-y-5 animate-pop">
           <!-- Kartu Status Peserta & Ruang CBT -->
-          <div class="glass-card rounded-3xl p-5 sm:p-6 bg-gradient-to-br from-teal-700 to-teal-900 text-white border-0 shadow-lg">
+          <div class="glass-card rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-sm text-slate-900">
             <div class="flex items-center gap-4">
-              <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br ${App.me.avatar.bg} flex items-center justify-center text-4xl sm:text-5xl shadow-lg border-2 border-white/80 shrink-0 animate-float">
+              <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br ${App.me.avatar.bg} flex items-center justify-center text-4xl sm:text-5xl shadow-md border-2 border-slate-100 shrink-0 animate-float">
                 ${App.me.avatar.emoji}
               </div>
               <div class="min-w-0 flex-1 text-left">
-                <p class="text-[11px] sm:text-xs font-bold text-teal-200 tabular-nums">
+                <p class="text-xs sm:text-sm font-extrabold text-teal-700 tabular-nums">
                   PIN ${App.me.enteredPin} · ${totalQ > 0 ? `${totalQ} Soal · ` : ''}${formatDurationLabel(App.room.timePerQuestion)}
                 </p>
-                <h2 class="text-xl sm:text-3xl font-black tracking-tight truncate">${escapeHtml(App.me.name)}</h2>
-                <p class="text-xs sm:text-sm text-teal-100/90 mt-0.5 truncate tabular-nums">
+                <h2 class="text-xl sm:text-3xl font-black text-slate-900 tracking-tight truncate">${escapeHtml(App.me.name)}</h2>
+                <p class="text-xs sm:text-sm font-semibold text-slate-700 mt-0.5 truncate tabular-nums">
                   ${App.me.nim ? `NIM ${escapeHtml(App.me.nim)}${App.me.className ? ` · ${escapeHtml(App.me.className)}` : ''} · ` : ''}${escapeHtml(packTitle)}
                 </p>
               </div>
             </div>
 
-            <div class="mt-4 pt-3.5 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm">
-              <div class="flex items-center gap-2 font-bold text-amber-200">
-                <span class="w-2.5 h-2.5 rounded-full bg-amber-300 animate-pulse shrink-0"></span>
+            <div class="mt-4 pt-3.5 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm">
+              <div class="flex items-center gap-2 font-extrabold text-teal-800">
+                <span class="w-2.5 h-2.5 rounded-full bg-teal-600 animate-pulse shrink-0"></span>
                 <span>Menunggu Dosen menekan Mulai Ujian (seluruh soal akan langsung terbuka)...</span>
               </div>
-              <span class="font-black text-white tabular-nums shrink-0">
+              <span class="inline-flex items-center px-3 py-1 rounded-xl bg-teal-50 border border-teal-200 font-black text-teal-800 tabular-nums shrink-0 w-fit">
                 ${players.length} Peserta
               </span>
             </div>
@@ -11589,7 +11932,9 @@
 
       // Jika mahasiswa sudah mengumpulkan ujian sebelum waktu kelas berakhir
       if (App.me.submitted) {
-        const stats = App.me.submittedStats || { answeredCount: getStudentAnsweredCount(), correctCount: 0, totalQ, nilai: 0, remainingSec: App.room.timeLeft };
+        const scoring = getRoomScoringConfig(App.room);
+        const stats = App.me.submittedStats || { answeredCount: getStudentAnsweredCount(), correctCount: 0, totalQ, nilai: 0, maxScore: scoring.maxScore, remainingSec: App.room.timeLeft };
+        const maxScoreVal = stats.maxScore || scoring.maxScore || 100;
         const wrongOrEmpty = Math.max(0, stats.totalQ - stats.correctCount);
         const unanswered = Math.max(0, stats.totalQ - stats.answeredCount);
 
@@ -11611,7 +11956,7 @@
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-slate-200/80 tabular-nums">
                 <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5">
                   <p class="text-[11px] font-bold text-emerald-700">Nilai CBT</p>
-                  <p class="text-3xl font-black text-emerald-800 mt-0.5">${stats.nilai}</p>
+                  <p class="text-3xl font-black text-emerald-800 mt-0.5">${stats.nilai}<span class="text-sm font-bold text-emerald-700/75">/${formatScoreNum(maxScoreVal)}</span></p>
                 </div>
                 <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
                   <p class="text-[11px] font-bold text-slate-500">Benar</p>
@@ -11626,6 +11971,12 @@
                   <p id="live-timer-text" class="text-2xl font-black text-teal-800 mt-1">${formatDurationMMSS(App.room.timeLeft)}</p>
                 </div>
               </div>
+
+              ${typeof stats.objCorrect === 'number' ? `
+                <div class="rounded-2xl bg-teal-50/80 border border-teal-200 px-4 py-2.5 text-xs font-bold text-teal-900 tabular-nums">
+                  Rincian Skor: Objektif ${stats.objCorrect}/${stats.objTotal} (×${formatScoreNum(stats.objPoints ?? scoring.objPoints)}) · Isian ${stats.isianCorrect}/${stats.isianTotal} (×${formatScoreNum(stats.isianPoints ?? scoring.isianPoints)})
+                </div>
+              ` : ''}
 
               ${unanswered > 0 ? `<p class="text-xs text-slate-500">Catatan: ${unanswered} soal tidak dijawab saat pengumpulan.</p>` : ''}
 
@@ -12818,13 +13169,15 @@
 
             if (existingRoomPlayer && existingRoomPlayer.submitted) {
               App.me.submitted = true;
+              const scoring = getRoomScoringConfig(App.room);
               const totalQ = Math.max(1, foundRoom.totalQuestions || (Array.isArray(App.room.questions) ? App.room.questions.length : 0));
               const corr = Number(existingRoomPlayer.correctCount) || 0;
               App.me.submittedStats = {
                 answeredCount: Number(existingRoomPlayer.answeredCount) || 0,
                 correctCount: corr,
                 totalQ,
-                nilai: Math.round((corr / totalQ) * 100),
+                nilai: getPlayerDisplayScore(existingRoomPlayer, App.room),
+                maxScore: scoring.maxScore,
                 remainingSec: Number(existingRoomPlayer.answerTimeLeft) || 0
               };
             }
@@ -12851,6 +13204,120 @@
       return true;
     }
 
+    /* ============================================================================
+     * AUTO FULLSCREEN SAAT PERTAMA KALI APLIKASI DIBUKA
+     * ============================================================================ */
+    let hasAttemptedGestureFullscreen = false;
+    let userManuallyExitedFullscreen = false;
+
+    function isAppFullscreen() {
+      return Boolean(
+        document.fullscreenElement ||
+        document.webkitFullscreenElement ||
+        document.msFullscreenElement
+      );
+    }
+
+    function updateFullscreenButtonUI() {
+      const btn = document.getElementById('fullscreen-toggle-btn');
+      const icon = document.getElementById('fullscreen-icon');
+      if (!btn || !icon) return;
+      const supported = Boolean(
+        document.documentElement &&
+        (document.documentElement.requestFullscreen ||
+          document.documentElement.webkitRequestFullscreen ||
+          document.documentElement.msRequestFullscreen)
+      );
+      if (!supported) {
+        btn.classList.add('hidden');
+        return;
+      }
+      const active = isAppFullscreen();
+      btn.title = active ? 'Keluar Layar Penuh' : 'Layar Penuh (Fullscreen)';
+      btn.setAttribute('aria-label', btn.title);
+      icon.innerHTML = active
+        ? '<polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line>'
+        : '<polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line>';
+    }
+
+    function tryEnterAppFullscreen(force = false) {
+      if (isAppFullscreen()) {
+        updateFullscreenButtonUI();
+        return;
+      }
+      if (!force && userManuallyExitedFullscreen) return;
+      const el = document.documentElement;
+      if (!el) return;
+      try {
+        const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+        if (typeof req === 'function') {
+          const res = req.call(el, { navigationUI: 'hide' });
+          if (res && typeof res.then === 'function') {
+            res.then(() => {
+              hasAttemptedGestureFullscreen = true;
+              updateFullscreenButtonUI();
+            }).catch(() => {
+              // Browser membutuhkan sentuhan/klik pertama pengguna sebelum fullscreen aktif
+            });
+          }
+        }
+      } catch (err) {}
+    }
+
+    function toggleAppFullscreen() {
+      SoundFX.click();
+      if (isAppFullscreen()) {
+        userManuallyExitedFullscreen = true;
+        try {
+          const exitFn = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+          if (typeof exitFn === 'function') {
+            const res = exitFn.call(document);
+            if (res && typeof res.catch === 'function') res.catch(() => {});
+          }
+        } catch (err) {}
+      } else {
+        userManuallyExitedFullscreen = false;
+        tryEnterAppFullscreen(true);
+      }
+    }
+
+    function setupAutoFullscreenOnOpen() {
+      const cleanupGestureListeners = () => {
+        window.removeEventListener('click', onFirstUserGesture, true);
+        window.removeEventListener('touchend', onFirstUserGesture, true);
+        window.removeEventListener('pointerup', onFirstUserGesture, true);
+        window.removeEventListener('keydown', onFirstUserGesture, true);
+      };
+
+      const onFullscreenStateChange = () => {
+        if (isAppFullscreen()) {
+          hasAttemptedGestureFullscreen = true;
+          cleanupGestureListeners();
+        }
+        updateFullscreenButtonUI();
+      };
+
+      document.addEventListener('fullscreenchange', onFullscreenStateChange);
+      document.addEventListener('webkitfullscreenchange', onFullscreenStateChange);
+      updateFullscreenButtonUI();
+
+      // 1. Coba langsung masuk fullscreen saat aplikasi pertama kali dibuka
+      tryEnterAppFullscreen(true);
+
+      // 2. Jika browser memblokir fullscreen sebelum interaksi pertama, aktifkan otomatis pada klik/sentuhan pertama yang valid
+      const onFirstUserGesture = () => {
+        if (hasAttemptedGestureFullscreen || userManuallyExitedFullscreen || isAppFullscreen()) {
+          cleanupGestureListeners();
+          return;
+        }
+        tryEnterAppFullscreen(true);
+      };
+      window.addEventListener('click', onFirstUserGesture, { capture: true, passive: true });
+      window.addEventListener('touchend', onFirstUserGesture, { capture: true, passive: true });
+      window.addEventListener('pointerup', onFirstUserGesture, { capture: true, passive: true });
+      window.addEventListener('keydown', onFirstUserGesture, { capture: true, passive: true });
+    }
+
     async function restorePersistedSession() {
       const tabRole = getTabRole();
       // Hormati peran masing-masing tab agar tab Mahasiswa dan tab Dosen di browser yang sama tidak saling menimpa saat refresh
@@ -12874,6 +13341,7 @@
     async function bootApp() {
       if (appBooted) return;
       appBooted = true;
+      setupAutoFullscreenOnOpen();
       loadSavedPacks();
       connectRealtimeSocket();
       initFirebaseBridge();

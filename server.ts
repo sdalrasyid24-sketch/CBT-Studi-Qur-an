@@ -75,6 +75,8 @@ interface RoomState {
   pin: string;
   packId: string;
   timePerQuestion: number;
+  objPoints?: number;
+  isianPoints?: number;
   phase: 'LOBBY' | 'QUESTION' | 'LEADERBOARD' | 'FINAL';
   currentQIndex: number;
   questions: RoomQuestion[];

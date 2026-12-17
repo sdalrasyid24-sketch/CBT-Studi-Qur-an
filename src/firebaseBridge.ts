@@ -130,6 +130,8 @@ export interface LiveRoomStatePayload {
   packId: string;
   packTitle?: string;
   timePerQuestion: number;
+  objPoints?: number;
+  isianPoints?: number;
   phase: 'LOBBY' | 'QUESTION' | 'LEADERBOARD' | 'FINAL' | 'CLOSED';
   closeReason?: string;
   currentQIndex: number;
@@ -497,10 +499,23 @@ function buildLiveRoomMutableFields(room: LiveRoomStatePayload) {
   const parsedCorrect = Math.floor(Number(activeQ?.correct ?? 0));
   const qCorrect = parsedCorrect >= 0 && parsedCorrect <= 3 ? parsedCorrect : 0;
 
+  const rawObjPoints = Number(room.objPoints);
+  const safeObjPoints =
+    Number.isFinite(rawObjPoints) && rawObjPoints >= 0
+      ? Math.round(Math.min(1000, rawObjPoints) * 100) / 100
+      : 1;
+  const rawIsianPoints = Number(room.isianPoints);
+  const safeIsianPoints =
+    Number.isFinite(rawIsianPoints) && rawIsianPoints >= 0
+      ? Math.round(Math.min(1000, rawIsianPoints) * 100) / 100
+      : 2.5;
+
   return {
     packId: sanitizeId(room.packId || 'sq_pack1', 64, 'pack'),
     packTitle: clampString(room.packTitle || 'CBT Studi Qur\'an', 160, 'CBT Studi Qur\'an'),
     timePerQuestion: Math.max(60, Math.min(10800, Math.floor(Number(room.timePerQuestion) || 1800))),
+    objPoints: safeObjPoints,
+    isianPoints: safeIsianPoints,
     phase: safePhase,
     closeReason: clampString(room.closeReason ?? '', 200, ''),
     currentQIndex: qIdx,
@@ -597,6 +612,8 @@ function firestoreDocToLiveRoom(data: Record<string, unknown>): LiveRoomStatePay
     packId: String(data.packId || 'sq_pack1'),
     packTitle: typeof data.packTitle === 'string' ? data.packTitle : undefined,
     timePerQuestion: typeof data.timePerQuestion === 'number' ? data.timePerQuestion : 1800,
+    objPoints: typeof data.objPoints === 'number' && Number.isFinite(data.objPoints) ? data.objPoints : undefined,
+    isianPoints: typeof data.isianPoints === 'number' && Number.isFinite(data.isianPoints) ? data.isianPoints : undefined,
     phase,
     closeReason: typeof data.closeReason === 'string' ? data.closeReason : '',
     currentQIndex,
