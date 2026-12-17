@@ -1785,8 +1785,7 @@ class QuranCbtFirebaseBridge {
       return false;
     }
 
-    const batch = writeBatch(db);
-    batch.update(pRef, {
+    const playerLockPayload = {
       locked: true,
       lockedAt: now,
       lockReason: safeReason,
@@ -1801,8 +1800,12 @@ class QuranCbtFirebaseBridge {
       submitted: false,
       submittedAt: 0,
       updatedAt: serverTimestamp(),
-    });
+    };
 
+    const batch = writeBatch(db);
+    batch.update(pRef, playerLockPayload);
+
+    let hasStudentUpdate = false;
     if (NIM_VALID_REGEX.test(cleanNim) && safeId === `nim_${cleanNim.toLowerCase()}`) {
       const sRef = doc(db, 'students', cleanNim);
       try {
@@ -1820,6 +1823,7 @@ class QuranCbtFirebaseBridge {
               lockedPin: pin,
               updatedAt: serverTimestamp(),
             });
+            hasStudentUpdate = true;
           }
         }
       } catch (err) {
@@ -1831,7 +1835,15 @@ class QuranCbtFirebaseBridge {
       await batch.commit();
       return true;
     } catch (error) {
-      console.warn('Gagal menyimpan kunci pelanggaran minimize ke Firestore:', error);
+      console.warn('Batch kunci pelanggaran minimize gagal, mencoba update liveRooms player saja:', error);
+      if (hasStudentUpdate) {
+        try {
+          await updateDoc(pRef, playerLockPayload);
+          return true;
+        } catch (fallbackErr) {
+          console.warn('Fallback kunci player liveRooms juga gagal:', fallbackErr);
+        }
+      }
       return false;
     }
   }
@@ -1841,62 +1853,144 @@ class QuranCbtFirebaseBridge {
     playerId: string,
     rawNim: string
   ): Promise<boolean> {
-    const cleanNim = normalizeNim(rawNim);
+    let cleanNim = normalizeNim(rawNim);
     let anySuccess = false;
+    let studentUnlocked = false;
 
-    if (PIN_CLEAN_REGEX.test(pin) && playerId) {
-      const safeId = sanitizeId(playerId, 64, 'p');
+    const hasValidPin = PIN_CLEAN_REGEX.test(pin) && Boolean(playerId);
+    const safeId = hasValidPin ? sanitizeId(playerId, 64, 'p') : '';
+    const pRef = hasValidPin ? doc(db, 'liveRooms', pin, 'players', safeId) : null;
+
+    let pExists = false;
+    if (pRef) {
+      try {
+        const pSnap = await getDoc(pRef);
+        if (pSnap.exists()) {
+          pExists = true;
+          const pData = pSnap.data() as Record<string, unknown>;
+          if (!cleanNim && typeof pData.nim === 'string') {
+            cleanNim = normalizeNim(pData.nim);
+          }
+        }
+      } catch (err) {
+        console.warn('Gagal memeriksa dokumen peserta liveRooms saat unlock:', err);
+      }
+    }
+
+    const hasValidNim = NIM_VALID_REGEX.test(cleanNim);
+    const sRef = hasValidNim ? doc(db, 'students', cleanNim) : null;
+    let sExists = false;
+    let sLocked = false;
+    let sLockedPin = '';
+    if (sRef) {
+      try {
+        const sSnap = await getDoc(sRef);
+        if (sSnap.exists()) {
+          sExists = true;
+          const sData = sSnap.data() as Record<string, unknown>;
+          sLocked = sData.locked === true;
+          sLockedPin = typeof sData.lockedPin === 'string' ? sData.lockedPin : '';
+        }
+      } catch (err) {
+        console.warn('Gagal memeriksa dokumen mahasiswa saat unlock:', err);
+      }
+    }
+
+    const playerResetPayload = {
+      locked: false,
+      lockedAt: 0,
+      lockReason: '',
+      score: 0,
+      lastDelta: 0,
+      lastBasePoints: 0,
+      lastStreakBonus: 0,
+      streak: 0,
+      correctCount: 0,
+      answeredQIndex: -1,
+      answerOption: -1,
+      answerWords: [],
+      answerTimeLeft: 0,
+      answeredCount: 0,
+      submitted: false,
+      submittedAt: 0,
+      updatedAt: serverTimestamp(),
+    };
+
+    const studentUnlockPayload = {
+      locked: false,
+      lockedAt: 0,
+      lockReason: '',
+      lockedPin: '',
+      updatedAt: serverTimestamp(),
+    };
+
+    if (pRef && pExists) {
       await this.enqueueLiveWrite(async () => {
-        const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
-        try {
-          const pSnap = await getDoc(pRef);
-          if (!pSnap.exists()) return;
+        const canUnlockStudentInSameBatch =
+          Boolean(sRef && sExists && sLocked) &&
+          (sLockedPin === pin || Boolean(auth.currentUser && auth.currentUser.emailVerified));
+
+        const tryCommit = async (includeStudent: boolean): Promise<boolean> => {
           const batch = writeBatch(db);
           const authorized = await this.attachHostAuthUpdate(batch, pin);
-          if (!authorized) return;
-          batch.update(pRef, {
-            locked: false,
-            lockedAt: 0,
-            lockReason: '',
-            score: 0,
-            lastDelta: 0,
-            lastBasePoints: 0,
-            lastStreakBonus: 0,
-            streak: 0,
-            correctCount: 0,
-            answeredQIndex: -1,
-            answerOption: -1,
-            answerWords: [],
-            answerTimeLeft: 0,
-            answeredCount: 0,
-            submitted: false,
-            submittedAt: 0,
-            updatedAt: serverTimestamp(),
-          });
+          if (!authorized) return false;
+          batch.update(pRef, playerResetPayload);
+          if (includeStudent && sRef) {
+            batch.update(sRef, studentUnlockPayload);
+          }
           await batch.commit();
-          anySuccess = true;
+          return true;
+        };
+
+        try {
+          const ok = await tryCommit(canUnlockStudentInSameBatch);
+          if (ok) {
+            anySuccess = true;
+            if (canUnlockStudentInSameBatch) {
+              studentUnlocked = true;
+            }
+          }
         } catch (error) {
-          console.warn('Gagal membuka kunci peserta di liveRooms Firestore:', error);
+          console.warn('Gagal batch unlock liveRooms + students:', error);
+          if (canUnlockStudentInSameBatch) {
+            try {
+              const fallbackOk = await tryCommit(false);
+              if (fallbackOk) anySuccess = true;
+            } catch (fallbackErr) {
+              console.warn('Fallback unlock peserta liveRooms gagal:', fallbackErr);
+            }
+          }
         }
       });
     }
 
-    if (auth.currentUser && NIM_VALID_REGEX.test(cleanNim)) {
-      const sRef = doc(db, 'students', cleanNim);
-      try {
-        const sSnap = await getDoc(sRef);
-        if (sSnap.exists()) {
-          await updateDoc(sRef, {
-            locked: false,
-            lockedAt: 0,
-            lockReason: '',
-            lockedPin: '',
-            updatedAt: serverTimestamp(),
-          });
+    if (sRef && sExists && !studentUnlocked) {
+      // 1. Jika memiliki secret host untuk lockedPin tersebut, buka kunci secara kriptografis tanpa perlu Google Admin
+      if (sLocked && PIN_CLEAN_REGEX.test(sLockedPin) && this.liveRoomHostSecrets.has(sLockedPin)) {
+        await this.enqueueLiveWrite(async () => {
+          try {
+            const batch = writeBatch(db);
+            const authorized = await this.attachHostAuthUpdate(batch, sLockedPin);
+            if (!authorized) return;
+            batch.update(sRef, studentUnlockPayload);
+            await batch.commit();
+            anySuccess = true;
+            studentUnlocked = true;
+          } catch (error) {
+            console.warn('Gagal membuka kunci dokumen students via host secret:', error);
+          }
+        });
+      }
+
+      // 2. Fallback Google Admin (jika dosen terhubung ke akun Google Firebase)
+      if (!studentUnlocked && auth.currentUser) {
+        try {
+          await updateDoc(sRef, studentUnlockPayload);
           anySuccess = true;
+          studentUnlocked = true;
+        } catch (error) {
+          console.warn('Gagal membuka kunci akun mahasiswa di Firestore:', error);
         }
-      } catch (error) {
-        console.warn('Gagal membuka kunci akun mahasiswa di Firestore:', error);
       }
     }
 

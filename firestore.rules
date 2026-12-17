@@ -454,6 +454,20 @@ service cloud.firestore {
               'violationCount', 'lockedPin', 'updatedAt'
             ])
           ) ||
+          // Tier 1B: Active Room Host (verified via cryptographic secret proof) unlocks a student locked in their room
+          (
+            existing().locked == true &&
+            'lockedPin' in existing() &&
+            isValidPin(existing().lockedPin) &&
+            isVerifiedRoomHost(existing().lockedPin) &&
+            'locked' in incoming() && incoming().locked == false &&
+            'lockedAt' in incoming() && incoming().lockedAt == 0 &&
+            'lockReason' in incoming() && incoming().lockReason == '' &&
+            'lockedPin' in incoming() && incoming().lockedPin == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'locked', 'lockedAt', 'lockReason', 'lockedPin', 'updatedAt'
+            ])
+          ) ||
           // Tier 2: One-way automatic self-lock when student minimizes/exits an active QUESTION exam
           (
             (!('locked' in existing()) || existing().locked == false) &&
