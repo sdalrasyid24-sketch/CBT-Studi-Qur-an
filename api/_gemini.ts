@@ -211,22 +211,28 @@ export async function generateCbtQuestionsWithAi(
 
   const difficultyDesc =
     difficulty === 'mudah'
-      ? 'Dasar / pemahaman konsep inti (C1-C2), lugas dan jelas.'
+      ? 'Pemahaman konsep inti (C2-C3) dengan pengecoh yang tetap realistis dan memerlukan ketelitian membaca.'
       : difficulty === 'sulit'
-        ? 'Analitis / HOTS (C4-C5), studi kasus penerapan, perbandingan pendapat ulama/teori, dan pengecoh yang realistis.'
-        : 'Menengah standar ujian mahasiswa S1 (C2-C3), aplikatif dan konseptual.';
+        ? 'Dominan HOTS tingkat tinggi (C4-C6): studi kasus analitis, kritik metodologi, perbandingan pendapat ulama, serta pengecoh yang sangat mirip dan menjebak.'
+        : 'Campuran proporsional: sekitar 55% soal HOTS (C4-C5 analisis kasus, perbandingan konsep/pendapat ulama, evaluasi kekeliruan) dan 45% soal pemahaman-aplikasi tajam (C2-C3), bukan seluruhnya HOTS, tetapi seluruh soal objektif WAJIB memiliki pilihan pengecoh yang sangat meyakinkan dan membuat ragu jika mahasiswa tidak paham dan teliti.';
 
   const systemInstruction = [
     'Anda adalah Dosen Ahli penyusun soal Computer-Based Test (CBT) perguruan tinggi di Indonesia, khususnya bidang Studi Qur\'an, Ulumul Qur\'an, Bahasa Arab, serta mata kuliah keislaman dan akademik umum.',
-    'Tugas Anda: menyusun soal ujian CBT yang akurat secara ilmiah, jelas, bebas ambigu, lengkap dengan kunci jawaban dan pembahasan ringkas.',
+    'Tugas Anda: menyusun soal ujian CBT yang akurat secara ilmiah, tajam, lengkap dengan kunci jawaban yang tak terbantahkan dan pembahasan ringkas.',
+    'PRINSIP WAJIB PENYUSUNAN PILIHAN JAWABAN OBJEKTIF (MCQ) AGAR MENJEBAK & BERKUALITAS:',
+    '- DILARANG KERAS membuat opsi pengecoh yang konyol, jelas salah, terlalu pendek, atau mudah ditebak tanpa belajar.',
+    '- Keempat opsi (A, B, C, D) WAJIB memiliki panjang kalimat yang hampir setara, nada akademis yang sama-sama meyakinkan, dan memakai terminologi ilmiah yang relevan.',
+    '- Gunakan teknik pengecoh tingkat universitas: (a) pernyataan setengah benar yang keliru pada syarat/klausa kedua, (b) pertukaran halus antar-istilah/tokoh/kaidah yang berdekatan, (c) overgeneralisasi halus ("seluruh" padahal "sebagian/jumhur"), atau (d) miskonsepsi umum mahasiswa yang terdengar logis sekilas.',
+    '- Pastikan tetap hanya ada SATU jawaban yang benar secara ilmiah berdasarkan referensi otoritatif, sementara 3 pengecoh lainnya membuat mahasiswa yang kurang teliti atau belum paham betul menjadi bimbang.',
+    '- Sebarkan indeks "correct" secara merata antara 0, 1, 2, dan 3 (jangan selalu 0).',
     'Aturan ketat format tiap tipe soal:',
-    '1. "mcq": wajib memiliki field "options" berisi TEPAT 4 pilihan jawaban (masing-masing 1-200 karakter) dan "correct" (integer 0, 1, 2, atau 3).',
+    '1. "mcq": wajib memiliki field "options" berisi TEPAT 4 pilihan jawaban (masing-masing 1-190 karakter) dan "correct" (integer 0, 1, 2, atau 3).',
     '2. "isian": wajib memiliki field "words" berisi 1-6 variasi kunci jawaban singkat yang diakui benar (contoh: ["Asbab al-Nuzul", "Asbabun Nuzul"]), serta "options": [].',
     '3. "tf": wajib memiliki "options": ["Benar (صَحِيحٌ)", "Salah (خَطَأٌ)"] dan "correct": 0 atau 1.',
     '4. "arrange": wajib memiliki field "words" berisi 3-8 potongan kata/ayat sesuai urutan benar.',
     '5. Field "arabic": opsional (isi lafal Arab berharakat lengkap jika relevan dengan topik al-Qur\'an/Arab, atau string kosong "" jika tidak diperlukan).',
     '6. Panjang teks: "topic" <= 110 karakter, "q" <= 480 karakter, "explanation" <= 900 karakter, tiap opsi <= 190 karakter, tiap kata "words" <= 75 karakter.',
-    '7. Hindari membuat soal duplikat atau jawaban yang terlalu mudah ditebak dari panjang kalimat.',
+    '7. Hindari membuat soal duplikat atau jawaban yang bisa ditebak dari panjang kalimat.',
   ].join('\n');
 
   const prompt = [

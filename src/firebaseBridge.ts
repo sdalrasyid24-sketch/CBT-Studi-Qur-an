@@ -1014,28 +1014,47 @@ class QuranCbtFirebaseBridge {
     const defaultQuestions = Array.isArray(pack.questions) ? pack.questions.slice(0, 200) : [];
     if (defaultQuestions.length === 0) return;
 
-    let existingDocs: Array<{ id: string; orderIndex: number }> = [];
+    let existingDocs: Array<{ id: string; orderIndex: number; raw: Record<string, unknown> }> = [];
     try {
       const snap = await getDocs(collection(db, 'quizPacks', packId, 'questions'));
       existingDocs = snap.docs.map((d) => ({
         id: d.id,
         orderIndex: typeof d.data().orderIndex === 'number' ? d.data().orderIndex : 0,
+        raw: d.data() as Record<string, unknown>,
       }));
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, questionsPath);
       return;
     }
 
-    // Jika paket di database sudah memiliki jumlah soal >= default, lewati
-    if (existingDocs.length >= defaultQuestions.length) {
+    const existingIds = new Set(existingDocs.map((d) => d.id));
+    const firstDefaultId = defaultQuestions[0]
+      ? sanitizeId(defaultQuestions[0].id || `${packId}_q1`, 64, 'q')
+      : '';
+
+    // Deteksi migrasi dari bank soal bawaan versi lama (sq_obj_* / sq_isi_*) ke bank soal HOTS baru (sq_hots_*)
+    const hasLegacyDefaultIds = existingDocs.some(
+      (d) => /^sq_(obj|isi)_\d+$/.test(d.id) || /^sq[1-4]_q\d+$/.test(d.id)
+    );
+    if (
+      existingDocs.length > 0 &&
+      firstDefaultId &&
+      !existingIds.has(firstDefaultId) &&
+      (hasLegacyDefaultIds || existingDocs.length < defaultQuestions.length)
+    ) {
+      // Pertahankan soal kustom yang pernah ditambahkan manual oleh Dosen di luar ID bawaan lama
+      const preservedCustomQuestions: AppQuestion[] = existingDocs
+        .filter((d) => !/^sq_(obj|isi)_\d+$/.test(d.id) && !/^sq[1-4]_q\d+$/.test(d.id))
+        .sort((a, b) => a.orderIndex - b.orderIndex)
+        .map((d) => firestoreDocToAppQuestion(d.id, d.raw));
+
+      const mergedQuestions = [...defaultQuestions, ...preservedCustomQuestions].slice(0, 200);
+      await this.resetPackToDefault(pack, mergedQuestions);
       return;
     }
 
-    const existingIds = new Set(existingDocs.map((d) => d.id));
-    const firstDefaultId = defaultQuestions[0] ? sanitizeId(defaultQuestions[0].id || `${packId}_q1`, 64, 'q') : '';
-    if (existingDocs.length > 0 && firstDefaultId && !existingIds.has(firstDefaultId)) {
-      // Migrasi bersih ke bank soal terpadu (60 objektif + 10 isian) agar tidak tercampur dengan soal paket lama
-      await this.resetPackToDefault(pack, defaultQuestions);
+    // Jika paket di database sudah memiliki versi terbaru dengan jumlah soal >= default, lewati
+    if (existingDocs.length >= defaultQuestions.length) {
       return;
     }
 
