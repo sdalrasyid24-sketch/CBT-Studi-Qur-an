@@ -88,6 +88,9 @@ interface StoredRoom {
   hostSocket: WebSocket | null;
   clients: Set<WebSocket>;
   updatedAt: number;
+  sessionId?: string;
+  label?: string;
+  createdAt?: number;
 }
 
 interface ClientMeta {
@@ -466,6 +469,27 @@ async function startServer() {
         error: err?.message || 'Gagal menghasilkan soal dengan AI.',
       });
     }
+  });
+
+  // Endpoint khusus Dosen: ambil seluruh sesi/ruang CBT yang masih aktif agar tidak hilang setelah logout & login kembali
+  app.get('/api/rooms', (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    if (!getValidSession(token)) {
+      res.status(401).json({ ok: false, error: 'Sesi Pengajar tidak valid. Silakan login kembali.' });
+      return;
+    }
+
+    const sessions = Array.from(rooms.values())
+      .filter((entry) => entry && entry.state && PIN_REGEX.test(entry.state.pin))
+      .sort((a, b) => (a.createdAt || a.updatedAt) - (b.createdAt || b.updatedAt))
+      .map((entry, idx) => ({
+        id: entry.sessionId || `sess_${entry.state.pin}`,
+        label: entry.label || `Sesi ${idx + 1}`,
+        createdAt: entry.createdAt || entry.updatedAt || Date.now(),
+        room: entry.state,
+      }));
+
+    res.json({ ok: true, sessions });
   });
 
   // Endpoint cari ruang CBT yang sedang aktif (memudahkan mahasiswa masuk langsung dengan NIM)
@@ -887,6 +911,15 @@ async function startServer() {
       return;
     }
 
+    const incomingSessionId =
+      typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim().slice(0, 64) : '';
+    const incomingLabel =
+      typeof req.body?.label === 'string' ? req.body.label.trim().slice(0, 60) : '';
+    const incomingCreatedAt =
+      typeof req.body?.createdAt === 'number' && req.body.createdAt > 0
+        ? Math.floor(req.body.createdAt)
+        : 0;
+
     let entry = rooms.get(pin);
     if (!entry) {
       entry = {
@@ -894,12 +927,18 @@ async function startServer() {
         hostSocket: null,
         clients: new Set(),
         updatedAt: Date.now(),
+        sessionId: incomingSessionId || undefined,
+        label: incomingLabel || undefined,
+        createdAt: incomingCreatedAt || Date.now(),
       };
       rooms.set(pin, entry);
     } else {
       const { merged, unnotifiedLocks } = mergeIncomingHostRoomState(entry.state, room);
       entry.state = merged;
       entry.updatedAt = Date.now();
+      if (incomingSessionId) entry.sessionId = incomingSessionId;
+      if (incomingLabel) entry.label = incomingLabel;
+      if (incomingCreatedAt && !entry.createdAt) entry.createdAt = incomingCreatedAt;
       if (unnotifiedLocks.length > 0 && entry.hostSocket && entry.hostSocket.readyState === WebSocket.OPEN) {
         for (const lp of unnotifiedLocks) {
           sendJson(entry.hostSocket, {

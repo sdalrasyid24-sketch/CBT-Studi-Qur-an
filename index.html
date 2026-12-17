@@ -1969,13 +1969,19 @@
         !options.skipHttp &&
         (!sentViaWs || payload.phase === 'LOBBY' || payload.phase === 'QUESTION' || payload.phase === 'FINAL');
       if (shouldSyncHttp) {
+        const matchedSess = getHostSessionByPin(payload.pin);
         fetch(`/api/rooms/${encodeURIComponent(payload.pin)}/sync`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${App.adminToken}`
           },
-          body: JSON.stringify({ room: payload })
+          body: JSON.stringify({
+            room: payload,
+            sessionId: matchedSess ? matchedSess.id : undefined,
+            label: matchedSess ? matchedSess.label : undefined,
+            createdAt: matchedSess ? matchedSess.createdAt : undefined
+          })
         })
           .then((res) => {
             const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -2804,6 +2810,7 @@
     const STORAGE_TAB_ROLE_KEY = 'qurancbt_tab_role_v1';
     const WIN_NAME_SESSION_PREFIX = '__QURANCBT_SESSION_V1__:';
     const SESSION_PERSIST_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+    const HOST_SESSIONS_PERSIST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
     function readWinSessionBag() {
       try {
@@ -3007,7 +3014,7 @@
     function loadHostRoomState() {
       const parsed = readResilientSession(STORAGE_HOST_STATE_KEY);
       if (!parsed) return null;
-      if (parsed.savedAt && (Date.now() - Number(parsed.savedAt)) > SESSION_PERSIST_MAX_AGE_MS) {
+      if (parsed.savedAt && (Date.now() - Number(parsed.savedAt)) > HOST_SESSIONS_PERSIST_MAX_AGE_MS) {
         clearHostRoomState();
         return null;
       }
@@ -3163,13 +3170,16 @@
     }
 
     function adminLogout() {
+      const sessCount = Array.isArray(App.sessions) ? App.sessions.length : 0;
       openModal(
         'Logout Dosen / Pengawas?',
-        'Sesi login dosen akan diakhiri dan seluruh ruang CBT yang sedang berjalan (beserta seluruh peserta di dalamnya) akan ditutup.',
+        sessCount > 1
+          ? `Sesi login dosen akan diakhiri. Seluruh ${sessCount} sesi ujian yang sudah dibuat (Sesi 1, Sesi 2, dst.) tetap tersimpan dan akan muncul kembali saat Anda login lagi.`
+          : 'Sesi login dosen akan diakhiri. Sesi ujian yang sudah dibuat tetap tersimpan dan akan muncul kembali saat Anda login lagi.',
         () => {
           const oldToken = App.adminToken;
           if (App.role === 'HOST') {
-            closeAllHostRooms();
+            saveHostRoomState();
           }
           if (oldToken) {
             fetch('/api/admin/logout', {
@@ -3179,8 +3189,10 @@
           }
           clearTimers();
           stopConfetti();
+          if (window.QuranCbtFirebase) {
+            window.QuranCbtFirebase.stopLiveRoomListeners();
+          }
           clearAdminSession();
-          clearHostRoomState();
           App.adminToken = null;
           App.adminUsername = '';
           App.sessions = [];
@@ -3191,7 +3203,7 @@
           App.screen = 'LANDING';
           hostCloseAiGenerator(true);
           render();
-          showToast('Anda telah logout dari Panel Dosen CBT.', 'info');
+          showToast('Anda telah logout. Daftar sesi ujian Anda tetap tersimpan.', 'info');
         }
       );
     }
@@ -3710,6 +3722,7 @@
       App.editor.importOpen = false;
       App.editor.editingIndex = -1;
       App.screen = screenOverride || getScreenForSessionPhase(sess.room.phase);
+      saveHostRoomState();
       render();
     }
 
@@ -3880,6 +3893,153 @@
       });
     }
 
+    function hydrateHostSessionsFromSaved(savedHost, options = {}) {
+      if (!savedHost || !Array.isArray(savedHost.sessions) || savedHost.sessions.length === 0) {
+        return false;
+      }
+
+      App.role = 'HOST';
+      App.sessions = savedHost.sessions.map((s, idx) => {
+        const r = s.room || {};
+        const packId = QUIZ_PACKS[r.packId] ? r.packId : 'sq_pack1';
+        let computedTimeLeft = Number(r.timeLeft) || Number(r.timePerQuestion) || 3600;
+        if (r.phase === 'QUESTION' && Number(r.questionStartTime) > 0) {
+          const elapsed = Math.floor((Date.now() - Number(r.questionStartTime)) / 1000);
+          computedTimeLeft = Math.max(0, (Number(r.timePerQuestion) || 3600) - elapsed);
+        }
+        return createHostSessionEntry({
+          id: s.id || `sess_${idx + 1}`,
+          label: s.label || `Sesi ${idx + 1}`,
+          packId,
+          timePerQuestion: Number(r.timePerQuestion) || 3600,
+          pin: String(r.pin),
+          phase: r.phase || 'LOBBY',
+          currentQIndex: Number(r.currentQIndex) || 0,
+          players: Array.isArray(r.players) ? r.players : [],
+          questionStartTime: Number(r.questionStartTime) || 0,
+          timeLeft: computedTimeLeft
+        });
+      });
+
+      const preferredId = savedHost.activeSessionId;
+      const foundSess = App.sessions.find(s => s.id === preferredId) || App.sessions[0];
+      App.activeSessionId = foundSess.id;
+      syncAppRoomWithActiveSession();
+
+      const validRestorableScreens = ['HOST_LOBBY', 'HOST_STUDENTS', 'HOST_BLOCKED', 'HOST_EDITOR', 'HOST_QUESTION', 'HOST_FINAL'];
+      App.screen = options.preferPhaseScreen
+        ? getScreenForSessionPhase(App.room.phase)
+        : (savedHost.screen && validRestorableScreens.includes(savedHost.screen)
+            ? savedHost.screen
+            : getScreenForSessionPhase(App.room.phase));
+      saveHostRoomState();
+      render();
+
+      // Sambungkan ulang listener peserta Cloud Firestore & tarik data peserta terbaru untuk semua sesi
+      waitForFirebaseBridge(6000).then(() => {
+        if (App.role !== 'HOST' || !Array.isArray(App.sessions)) return;
+        App.sessions.forEach(sess => {
+          if (!sess || !sess.room || !sess.room.pin) return;
+          bindHostFirestorePlayers(sess.room.pin);
+          if (sess.room.phase === 'LOBBY' || sess.room.phase === 'QUESTION') {
+            syncRoomToAll({ cloud: true }, sess);
+          }
+          const fb = window.QuranCbtFirebase;
+          if (fb && typeof fb.hostFetchRoomPlayers === 'function') {
+            fb.hostFetchRoomPlayers(sess.room.pin, sess.room.currentQIndex || 0)
+              .then(cloudPlayers => {
+                if (Array.isArray(cloudPlayers) && cloudPlayers.length > 0) {
+                  applyFirestorePlayersToHost(cloudPlayers, sess.room.pin);
+                }
+              })
+              .catch(() => {});
+          }
+        });
+      }).catch(() => {});
+
+      let hasRunningSession = false;
+      App.sessions.forEach(sess => {
+        if (!sess || !sess.room) return;
+        if (sess.room.phase === 'LOBBY' || sess.room.phase === 'QUESTION') {
+          broadcastEvent('ROOM_SYNC', sess.room);
+        }
+        if (sess.room.phase === 'QUESTION') {
+          if (sess.room.timeLeft <= 0) {
+            hostFinishCbtExam(sess);
+          } else {
+            hasRunningSession = true;
+          }
+        }
+      });
+      if (hasRunningSession) {
+        startHostExamTimer();
+      }
+
+      if (App.firebase && App.firebase.connected && App.firebase.user) {
+        attachCloudStudentsAndAutoPush();
+      } else {
+        loadStudentRoster();
+      }
+      return true;
+    }
+
+    async function fetchRecoverableHostSessionsFromRemote() {
+      // 1. Cek daftar sesi aktif di server Express (lintas tab / setelah cache lokal bersih)
+      if (App.adminToken && !httpRoomsDisabled) {
+        try {
+          const res = await fetch('/api/rooms', {
+            headers: {
+              'Accept': 'application/json',
+              'Authorization': `Bearer ${App.adminToken}`
+            }
+          });
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (res.ok && ct.includes('application/json')) {
+            const data = await res.json().catch(() => null);
+            if (data && data.ok && Array.isArray(data.sessions) && data.sessions.length > 0) {
+              return {
+                screen: 'HOST_LOBBY',
+                activeSessionId: data.sessions[0].id,
+                sessions: data.sessions
+              };
+            }
+          }
+        } catch (err) {}
+      }
+
+      // 2. Cek daftar sesi aktif di Cloud Firestore (jika Google Admin terhubung)
+      const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(1800);
+      if (fb && typeof fb.hostListActiveRooms === 'function') {
+        try {
+          const cloudRooms = await fb.hostListActiveRooms();
+          if (Array.isArray(cloudRooms) && cloudRooms.length > 0) {
+            const mapped = cloudRooms.map((r, idx) => ({
+              id: `sess_${r.pin}`,
+              label: `Sesi ${idx + 1}`,
+              createdAt: r.createdAtMs || Date.now(),
+              room: {
+                pin: r.pin,
+                packId: r.packId || 'sq_pack1',
+                timePerQuestion: Number(r.timePerQuestion) || 3600,
+                phase: r.phase || 'LOBBY',
+                currentQIndex: Number(r.currentQIndex) || 0,
+                players: [],
+                questionStartTime: Number(r.questionStartTime) || 0,
+                timeLeft: Number(r.timeLeft) || Number(r.timePerQuestion) || 3600
+              }
+            }));
+            return {
+              screen: 'HOST_LOBBY',
+              activeSessionId: mapped[0].id,
+              sessions: mapped
+            };
+          }
+        } catch (err) {}
+      }
+
+      return null;
+    }
+
     async function startAsHost(packId = 'sq_pack1', forceNew = false) {
       if (!App.adminToken) {
         openHostAuth();
@@ -3896,6 +4056,28 @@
         }
         render();
         return;
+      }
+
+      // Pulihkan seluruh sesi ujian yang sebelumnya sudah dibuat (Sesi 1, Sesi 2, dst.) agar tidak hilang saat logout & login ulang
+      if (!forceNew) {
+        const savedHost = loadHostRoomState();
+        if (savedHost && Array.isArray(savedHost.sessions) && savedHost.sessions.length > 0) {
+          if (hydrateHostSessionsFromSaved(savedHost, { preferPhaseScreen: true })) {
+            if (App.sessions.length > 1) {
+              showToast(`Berhasil memulihkan ${App.sessions.length} sesi ujian tersimpan (${App.sessions.map(s => s.label).join(', ')}).`, 'info');
+            }
+            return;
+          }
+        }
+        const remoteSaved = await fetchRecoverableHostSessionsFromRemote();
+        if (remoteSaved && Array.isArray(remoteSaved.sessions) && remoteSaved.sessions.length > 0) {
+          if (hydrateHostSessionsFromSaved(remoteSaved, { preferPhaseScreen: true })) {
+            if (App.sessions.length > 1) {
+              showToast(`Berhasil memulihkan ${App.sessions.length} sesi ujian dari server/cloud.`, 'info');
+            }
+            return;
+          }
+        }
       }
 
       clearTimers();
@@ -8477,16 +8659,15 @@
       const isHostRoom = App.role === 'HOST';
       const multiCount = isHostRoom && Array.isArray(App.sessions) ? App.sessions.length : 1;
       openModal(
-        isHostRoom ? (multiCount > 1 ? `Akhiri Semua (${multiCount}) Sesi CBT & Keluar?` : 'Akhiri Sesi CBT & Keluar?') : 'Kembali ke Beranda?',
+        isHostRoom ? 'Keluar ke Beranda?' : 'Kembali ke Beranda?',
         isHostRoom
           ? (multiCount > 1
-              ? `Semua ${multiCount} sesi ujian CBT yang sedang aktif akan ditutup dan seluruh mahasiswa di semua PIN akan dikeluarkan. Lanjutkan?`
-              : 'Sesi ujian CBT akan ditutup dan seluruh mahasiswa di dalam ruang ini akan otomatis dikeluarkan. Lanjutkan?')
+              ? `Anda akan kembali ke halaman utama. Seluruh ${multiCount} sesi ujian (Sesi 1, Sesi 2, dst.) tetap tersimpan dan akan muncul kembali saat Anda masuk ke dasbor Dosen.`
+              : 'Anda akan kembali ke halaman utama. Sesi ujian yang telah dibuat tetap tersimpan dan akan muncul kembali saat Anda masuk ke dasbor Dosen.')
           : 'Sesi ujian CBT saat ini akan ditutup. Apakah Anda yakin ingin keluar ke halaman utama?',
         () => {
           if (isHostRoom) {
-            closeAllHostRooms();
-            clearHostRoomState();
+            saveHostRoomState();
             App.sessions = [];
             App.activeSessionId = '';
             hostCloseAiGenerator(true);
@@ -12366,90 +12547,24 @@
         if (res.status === 401 && ct.includes('application/json')) {
           const data = await res.json().catch(() => null);
           if (data && data.ok === false) {
+            if (App.role === 'HOST') saveHostRoomState();
             clearAdminSession();
-            clearHostRoomState();
             App.adminToken = null;
             App.adminUsername = '';
+            App.sessions = [];
+            App.activeSessionId = '';
             App.role = null;
             App.screen = 'LANDING';
             App.landingTab = 'host';
             render();
-            showToast('Sesi login Dosen telah berakhir. Silakan login kembali.', 'info');
+            showToast('Sesi login Dosen telah berakhir. Silakan login kembali (daftar sesi ujian Anda tetap tersimpan).', 'info');
           }
         }
       }).catch(() => {});
 
       const savedHost = loadHostRoomState();
       if (savedHost && Array.isArray(savedHost.sessions) && savedHost.sessions.length > 0) {
-        App.role = 'HOST';
-        App.sessions = savedHost.sessions.map((s, idx) => {
-          const r = s.room || {};
-          const packId = QUIZ_PACKS[r.packId] ? r.packId : 'sq_pack1';
-          let computedTimeLeft = Number(r.timeLeft) || Number(r.timePerQuestion) || 3600;
-          if (r.phase === 'QUESTION' && Number(r.questionStartTime) > 0) {
-            const elapsed = Math.floor((Date.now() - Number(r.questionStartTime)) / 1000);
-            computedTimeLeft = Math.max(0, (Number(r.timePerQuestion) || 3600) - elapsed);
-          }
-          return createHostSessionEntry({
-            id: s.id || `sess_${idx + 1}`,
-            label: s.label || `Sesi ${idx + 1}`,
-            packId,
-            timePerQuestion: Number(r.timePerQuestion) || 3600,
-            pin: String(r.pin),
-            phase: r.phase || 'LOBBY',
-            currentQIndex: Number(r.currentQIndex) || 0,
-            players: Array.isArray(r.players) ? r.players : [],
-            questionStartTime: Number(r.questionStartTime) || 0,
-            timeLeft: computedTimeLeft
-          });
-        });
-
-        const preferredId = savedHost.activeSessionId;
-        const foundSess = App.sessions.find(s => s.id === preferredId) || App.sessions[0];
-        App.activeSessionId = foundSess.id;
-        syncAppRoomWithActiveSession();
-
-        App.screen = (savedHost.screen && savedHost.screen !== 'HOST_NEW_SESSION')
-          ? savedHost.screen
-          : getScreenForSessionPhase(App.room.phase);
-        render();
-
-        // Tunggu modul Firebase siap di latar belakang lalu sambungkan ulang listener peserta & semua sesi
-        waitForFirebaseBridge(6000).then(() => {
-          if (App.role !== 'HOST' || !Array.isArray(App.sessions)) return;
-          App.sessions.forEach(sess => {
-            if (!sess || !sess.room || !sess.room.pin) return;
-            bindHostFirestorePlayers(sess.room.pin);
-            if (sess.room.phase === 'LOBBY' || sess.room.phase === 'QUESTION') {
-              syncRoomToAll({ cloud: true }, sess);
-            }
-          });
-        }).catch(() => {});
-
-        let hasRunningSession = false;
-        App.sessions.forEach(sess => {
-          if (!sess || !sess.room) return;
-          if (sess.room.phase === 'LOBBY' || sess.room.phase === 'QUESTION') {
-            broadcastEvent('ROOM_SYNC', sess.room);
-          }
-          if (sess.room.phase === 'QUESTION') {
-            if (sess.room.timeLeft <= 0) {
-              hostFinishCbtExam(sess);
-            } else {
-              hasRunningSession = true;
-            }
-          }
-        });
-        if (hasRunningSession) {
-          startHostExamTimer();
-        }
-
-        if (App.firebase && App.firebase.connected && App.firebase.user) {
-          attachCloudStudentsAndAutoPush();
-        } else {
-          loadStudentRoster();
-        }
-        return true;
+        return hydrateHostSessionsFromSaved(savedHost, { preferPhaseScreen: false });
       }
 
       // Dosen sudah login tapi belum membuka ruang -> tetap di tab Dosen (terautentikasi)

@@ -10,6 +10,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -1559,6 +1560,34 @@ class QuranCbtFirebaseBridge {
       );
     } catch (error) {
       console.warn('LiveRoom host players poll warning:', error);
+      return [];
+    }
+  }
+
+  async hostListActiveRooms(): Promise<Array<LiveRoomStatePayload & { createdAtMs: number }>> {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified) return [];
+    try {
+      const isBootstrap = user.email === 'sdalrasyid24@gmail.com';
+      const roomsQuery = isBootstrap
+        ? query(collection(db, 'liveRooms'), limit(25))
+        : query(collection(db, 'liveRooms'), where('hostUid', '==', user.uid), limit(25));
+      const snap = await getDocs(roomsQuery);
+      const results: Array<LiveRoomStatePayload & { createdAtMs: number }> = [];
+      snap.docs.forEach((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        const room = firestoreDocToLiveRoom(raw);
+        if (!PIN_CLEAN_REGEX.test(room.pin)) return;
+        if (room.pin === '999998' || room.phase === 'CLOSED') return;
+        const createdTs = raw.createdAt as { toMillis?: () => number } | undefined;
+        const createdAtMs =
+          createdTs && typeof createdTs.toMillis === 'function' ? createdTs.toMillis() : Date.now();
+        results.push({ ...room, createdAtMs });
+      });
+      results.sort((a, b) => a.createdAtMs - b.createdAtMs);
+      return results;
+    } catch (error) {
+      console.warn('Gagal membaca daftar sesi liveRooms di Cloud Firestore:', error);
       return [];
     }
   }
