@@ -1613,14 +1613,43 @@ class QuranCbtFirebaseBridge {
     if (!PIN_CLEAN_REGEX.test(pin) || players.length === 0) return;
 
     await this.enqueueLiveWrite(async () => {
+      // Pastikan dokumen room sudah ada dan berada pada fase LOBBY (sesuai aturan allow create)
+      let roomSnap;
+      try {
+        roomSnap = await getDoc(doc(db, 'liveRooms', pin));
+      } catch {
+        return;
+      }
+      if (!roomSnap.exists() || roomSnap.data()?.phase !== 'LOBBY') {
+        return;
+      }
+
+      // Cek daftar pemain yang sudah ada agar tidak menimpa createdAt atau status/skor peserta yang sudah masuk
+      const existingIds = new Set<string>();
+      try {
+        const existingSnap = await getDocs(
+          query(collection(db, 'liveRooms', pin, 'players'), where('pin', '==', pin), limit(200))
+        );
+        existingSnap.forEach((d) => existingIds.add(d.id));
+      } catch {
+        // Jika gagal membaca daftar eksisting, batalkan upsert agar tidak memicu PERMISSION_DENIED
+        return;
+      }
+
+      const toCreate = players
+        .slice(0, 100)
+        .map((p) => ({ player: p, safeId: sanitizeId(p.id, 64, 'p') }))
+        .filter((item) => !existingIds.has(item.safeId));
+
+      if (toCreate.length === 0) return;
+
       const batch = writeBatch(db);
       const authorized = await this.attachHostAuthUpdate(batch, pin);
       if (!authorized) return;
 
-      for (const p of players.slice(0, 100)) {
-        const safeId = sanitizeId(p.id, 64, 'p');
+      for (const { player, safeId } of toCreate) {
         const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
-        batch.set(pRef, buildLivePlayerCreatePayload(pin, p));
+        batch.set(pRef, buildLivePlayerCreatePayload(pin, player));
       }
       try {
         await batch.commit();
@@ -2396,6 +2425,102 @@ class QuranCbtFirebaseBridge {
       console.warn('Gagal menyinkronkan kunci mahasiswa oleh Dosen ke Firestore:', error);
       return false;
     }
+  }
+
+  async hostClearViolationHistoryInCloud(
+    rawNims: string[] = [],
+    activePins: string[] = []
+  ): Promise<{ studentsCleared: number; playersCleared: number }> {
+    let studentsCleared = 0;
+    let playersCleared = 0;
+    const targetNimSet = new Set(
+      rawNims
+        .map((n) => normalizeNim(n))
+        .filter((n) => NIM_VALID_REGEX.test(n))
+    );
+
+    // 1. Bersihkan violationCount pada koleksi students/{nim} (khusus Admin Google terautentikasi)
+    if (auth.currentUser) {
+      try {
+        const nimsToReset: string[] = [];
+        if (targetNimSet.size > 0) {
+          for (const nim of targetNimSet) {
+            const snap = await getDoc(doc(db, 'students', nim));
+            if (snap.exists()) {
+              const d = snap.data() as Record<string, unknown>;
+              if (typeof d.violationCount === 'number' && d.violationCount > 0) {
+                nimsToReset.push(nim);
+              }
+            }
+          }
+        } else {
+          const snap = await getDocs(collection(db, 'students'));
+          snap.docs.forEach((docSnap) => {
+            const d = docSnap.data() as Record<string, unknown>;
+            if (typeof d.violationCount === 'number' && d.violationCount > 0) {
+              nimsToReset.push(docSnap.id);
+            }
+          });
+        }
+
+        const CHUNK = 400;
+        for (let i = 0; i < nimsToReset.length; i += CHUNK) {
+          const slice = nimsToReset.slice(i, i + CHUNK);
+          const batch = writeBatch(db);
+          for (const nim of slice) {
+            batch.update(doc(db, 'students', nim), {
+              violationCount: 0,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+          studentsCleared += slice.length;
+        }
+      } catch (error) {
+        console.warn('Gagal menghapus riwayat pelanggaran students di Firestore:', error);
+      }
+    }
+
+    // 2. Bersihkan violationCount pada liveRooms/{pin}/players/{playerId} untuk ruang ujian aktif milik Host
+    const validPins = Array.from(new Set(activePins.filter((p) => PIN_CLEAN_REGEX.test(p))));
+    for (const pin of validPins) {
+      await this.enqueueLiveWrite(async () => {
+        try {
+          const playersSnap = await getDocs(
+            query(collection(db, 'liveRooms', pin, 'players'), where('pin', '==', pin))
+          );
+          const toReset = playersSnap.docs.filter((docSnap) => {
+            const d = docSnap.data() as Record<string, unknown>;
+            if (!(typeof d.violationCount === 'number' && d.violationCount > 0)) return false;
+            if (targetNimSet.size === 0) return true;
+            const pNim = normalizeNim(typeof d.nim === 'string' ? d.nim : '');
+            const idNim = docSnap.id.startsWith('nim_') ? normalizeNim(docSnap.id.slice(4)) : '';
+            return (pNim && targetNimSet.has(pNim)) || (idNim && targetNimSet.has(idNim));
+          });
+          if (toReset.length === 0) return;
+
+          const CHUNK = 350;
+          for (let i = 0; i < toReset.length; i += CHUNK) {
+            const slice = toReset.slice(i, i + CHUNK);
+            const batch = writeBatch(db);
+            const authorized = await this.attachHostAuthUpdate(batch, pin);
+            if (!authorized) break;
+            for (const docSnap of slice) {
+              batch.update(docSnap.ref, {
+                violationCount: 0,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await batch.commit();
+            playersCleared += slice.length;
+          }
+        } catch (error) {
+          console.warn(`Gagal menghapus riwayat pelanggaran peserta ruang ${pin} di Firestore:`, error);
+        }
+      });
+    }
+
+    return { studentsCleared, playersCleared };
   }
 
   async playerSubmitAnswer(

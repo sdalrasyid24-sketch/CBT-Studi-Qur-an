@@ -1226,11 +1226,12 @@
               : (App.room && App.room.pin ? [{ id: 'sess_active', room: App.room }] : []);
             list.forEach(sess => {
               if (!sess || !sess.room || !sess.room.pin) return;
-              syncRoomToCloud(sess);
               bindHostFirestorePlayers(sess.room.pin);
-              if (Array.isArray(sess.room.players) && sess.room.players.length > 0) {
-                fb.hostUpsertPlayers(sess.room.pin, sess.room.players).catch(() => {});
-              }
+              syncRoomToCloud(sess).then((ok) => {
+                if (ok && sess.room.phase === 'LOBBY' && Array.isArray(sess.room.players) && sess.room.players.length > 0) {
+                  fb.hostUpsertPlayers(sess.room.pin, sess.room.players).catch(() => {});
+                }
+              }).catch(() => {});
             });
           }
           if (App.adminToken) {
@@ -1692,6 +1693,17 @@
       start() { this.play(['C4', 'E4', 'G4', 'C5'], '8n', 0.09); },
       click() { this.play(['A4'], '32n', 0.03); },
       tick() { this.play(['G5'], '32n', 0.02); },
+      violationAlert() {
+        if (!this.enabled) return;
+        try {
+          this.init();
+          if (!this.playNativeTone(660, 0, 0.14, 'sine', 0.13)) {
+            this.play(['E5', 'C5'], '16n', 0.12);
+            return;
+          }
+          this.playNativeTone(523.25, 0.15, 0.18, 'sine', 0.12);
+        } catch (e) {}
+      },
       correct() {
         if (!this.enabled) return;
         this.init();
@@ -2165,26 +2177,35 @@
     /* ============================================================================
      * 6. UTILITAS (TOAST, MODAL, SHUFFLE, CLIPBOARD)
      * ============================================================================ */
+    let lastToastMsg = '';
+    let lastToastAt = 0;
     function showToast(message, type = 'info') {
+      const now = Date.now();
+      if (message === lastToastMsg && now - lastToastAt < 2500) return;
+      lastToastMsg = message;
+      lastToastAt = now;
       const container = document.getElementById('toast-container');
+      if (!container) return;
+      while (container.children.length >= 2) {
+        container.firstElementChild.remove();
+      }
       const colors = {
         info: 'bg-slate-900 border-slate-700 text-white',
         success: 'bg-emerald-700 border-emerald-600 text-white',
-        error: 'bg-rose-600 border-rose-500 text-white',
-        warn: 'bg-amber-600 border-amber-500 text-white'
+        error: 'bg-slate-900 border-rose-500/70 text-white',
+        warn: 'bg-amber-700 border-amber-600 text-white'
       };
       const el = document.createElement('div');
-      el.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-xl text-sm font-bold animate-pop flex items-center gap-2 ${colors[type] || colors.info}`;
+      el.className = `pointer-events-auto px-4 py-2.5 rounded-xl border shadow-lg text-xs sm:text-sm font-bold flex items-center gap-2 ${colors[type] || colors.info}`;
       const span = document.createElement('span');
       span.textContent = message;
       el.appendChild(span);
       container.appendChild(el);
       setTimeout(() => {
         el.style.opacity = '0';
-        el.style.transform = 'translateY(-8px)';
-        el.style.transition = 'all 0.25s ease';
-        setTimeout(() => el.remove(), 260);
-      }, 3000);
+        el.style.transition = 'opacity 0.2s ease';
+        setTimeout(() => el.remove(), 220);
+      }, 2800);
     }
 
     let modalCallback = null;
@@ -2782,7 +2803,7 @@
         } else if (msg.type === 'PLAYER_CBT_SUBMIT') {
           hostReceiveCbtSubmit(msg.payload.playerId, msg.payload, targetSess);
         } else if (msg.type === 'PLAYER_VIOLATION') {
-          hostReceivePlayerViolation(msg.payload, targetSess);
+          hostReceivePlayerViolation(msg.payload, targetSess, { fromServer: true });
         }
       }
 
@@ -3503,7 +3524,10 @@
       }
 
       if (globalBanner && App.screen !== 'HOST_BLOCKED' && App.screen !== 'HOST_QUESTION') {
-        globalBanner.innerHTML = renderHostGlobalViolationAlertHTML();
+        const nextBannerHtml = renderHostGlobalViolationAlertHTML();
+        if (globalBanner.innerHTML !== nextBannerHtml) {
+          globalBanner.innerHTML = nextBannerHtml;
+        }
       }
     }
 
@@ -3513,17 +3537,17 @@
       const playerId = String(entry.playerId || (nim ? 'nim_' + nim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56) : ''));
       const name = String(entry.name || nim || 'Mahasiswa');
       const className = String(entry.className || '');
-      const reason = String(entry.reason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.');
+      const reason = String(entry.reason || 'Terdeteksi membuka tab lain atau meminimize layar ujian CBT.');
       const lockedAt = Number(entry.lockedAt) || Date.now();
       const violationCount = Math.max(1, Number(entry.violationCount) || 1);
       const pin = String(entry.pin || App.room.pin || '');
       const sessObj = pin ? getHostSessionByPin(pin) : null;
-      const sessTag = sessObj ? `${sessObj.label} (PIN ${pin})` : (pin ? `PIN ${pin}` : '');
+      const sessTag = sessObj ? `${sessObj.label}` : (pin ? `PIN ${pin}` : '');
 
       const duplicate = App.hostViolationLog.find(item =>
         ((nim && item.nim === nim) || (playerId && item.playerId === playerId)) &&
         !item.resolved &&
-        (item.lockedAt === lockedAt || Math.abs(Date.now() - (item.loggedAt || 0)) < 2000)
+        (Math.abs((item.lockedAt || 0) - lockedAt) < 10000 || Math.abs(Date.now() - (item.loggedAt || 0)) < 10000)
       );
 
       if (!duplicate) {
@@ -3545,10 +3569,11 @@
           App.hostViolationLog = App.hostViolationLog.slice(0, 100);
         }
 
-        SoundFX.wrong();
+        // Notifikasi simpel: suara lonceng singkat + 1 baris info tenang tanpa kedipan layar
+        SoundFX.violationAlert();
         showToast(
-          `⚠️ NOTIFIKASI MINIMIZE${sessTag ? ` [${sessTag}]` : ''}: ${name}${nim ? ` (${nim})` : ''} meminimize/keluar aplikasi! Akun terblokir & jawaban direset.`,
-          'error'
+          `🔒 ${name}${nim ? ` (${nim})` : ''}${sessTag ? ` · ${sessTag}` : ''} terkunci (keluar/tab lain).`,
+          'info'
         );
       }
 
@@ -5206,11 +5231,186 @@
       render();
     }
 
-    function hostSyncLockedStudentLocallyAndServer(rawNim, studentName, reason, lockedAt, violationCount, sessionPin = '') {
+    async function hostClearStudentViolationHistory(rawNim, skipToast = false) {
+      const nim = normalizeNimClient(rawNim);
+      if (!nim) return;
+      SoundFX.click();
+
+      // Hapus entri log live yang sudah dibuka (atau terkait NIM ini jika sudah tidak terkunci)
+      const isCurrentlyLocked = App.students.list.some(s => normalizeNimClient(s.nim) === nim && s.locked) ||
+        (Array.isArray(App.room.players) && App.room.players.some(p => normalizeNimClient(p.nim) === nim && p.locked));
+
+      App.hostViolationLog = App.hostViolationLog.filter(item => item.nim !== nim || (isCurrentlyLocked && !item.resolved));
+
+      // Reset violationCount pada daftar mahasiswa lokal
+      const sIdx = App.students.list.findIndex(s => normalizeNimClient(s.nim) === nim);
+      if (sIdx >= 0 && (App.students.list[sIdx].violationCount || 0) > 0) {
+        App.students.list[sIdx] = {
+          ...App.students.list[sIdx],
+          violationCount: 0
+        };
+        saveStudentsToLocal(App.students.list);
+      }
+
+      // Reset violationCount pada seluruh sesi ruang ujian aktif
+      const allSessions = Array.isArray(App.sessions) && App.sessions.length > 0
+        ? App.sessions
+        : (App.room && App.room.pin ? [{ id: 'sess_active', room: App.room }] : []);
+      const activePins = [];
+      allSessions.forEach(sess => {
+        if (!sess || !sess.room) return;
+        if (sess.room.pin) activePins.push(sess.room.pin);
+        if (!Array.isArray(sess.room.players)) return;
+        let changed = false;
+        sess.room.players.forEach(p => {
+          if (normalizeNimClient(p.nim) === nim || p.id === `nim_${nim.toLowerCase()}`) {
+            if ((p.violationCount || 0) > 0) {
+              p.violationCount = 0;
+              changed = true;
+            }
+          }
+        });
+        if (changed && sess.room.pin) {
+          broadcastEvent('ROOM_SYNC', sess.room);
+        }
+      });
+
+      if (App.adminToken && !httpRoomsDisabled) {
+        try {
+          await fetch(`/api/students/${encodeURIComponent(nim)}/clear-violations`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${App.adminToken}` }
+          });
+        } catch (err) {}
+      }
+
+      const fb = window.QuranCbtFirebase;
+      if (fb && typeof fb.hostClearViolationHistoryInCloud === 'function') {
+        try {
+          await fb.hostClearViolationHistoryInCloud([nim], activePins);
+        } catch (err) {}
+      }
+
+      updateHostBlockedHeaderBadge();
+      if (!skipToast) {
+        showToast(`Riwayat pelanggaran mahasiswa (${nim}) berhasil dihapus.`, 'success');
+      }
+      if (App.screen === 'HOST_QUESTION') {
+        updateHostMonitorUI();
+      } else {
+        render();
+      }
+    }
+
+    async function hostDeleteViolationLogItem(logId) {
+      if (!logId) return;
+      const target = App.hostViolationLog.find(item => item.id === logId);
+      if (!target) return;
+      SoundFX.click();
+
+      App.hostViolationLog = App.hostViolationLog.filter(item => item.id !== logId);
+      const nim = normalizeNimClient(target.nim || '');
+
+      if (nim) {
+        const hasOtherLogs = App.hostViolationLog.some(item => item.nim === nim);
+        const stillLocked = App.students.list.some(s => normalizeNimClient(s.nim) === nim && s.locked) ||
+          (Array.isArray(App.room.players) && App.room.players.some(p => normalizeNimClient(p.nim) === nim && p.locked));
+
+        if (!hasOtherLogs && !stillLocked) {
+          await hostClearStudentViolationHistory(nim, true);
+        }
+      }
+
+      updateHostBlockedHeaderBadge();
+      showToast(`Riwayat logout ${target.name || nim || 'mahasiswa'} berhasil dihapus.`, 'info');
+      if (App.screen === 'HOST_QUESTION') {
+        updateHostMonitorUI();
+      } else {
+        render();
+      }
+    }
+
+    function hostClearAllViolationHistory() {
+      const liveCount = App.hostViolationLog.length;
+      const persistedCount = App.students.list.filter(s => (Number(s.violationCount) || 0) > 0).length;
+      if (liveCount === 0 && persistedCount === 0) return;
+
+      openModal(
+        'Hapus Semua Riwayat Logout / Minimize?',
+        'Seluruh daftar riwayat notifikasi logout akibat minimize atau buka tab lain serta hitungan pelanggaran pada data mahasiswa akan dihapus bersih. Status blokir akun yang sedang terkunci saat ini tetap terjaga.',
+        async () => {
+          App.hostViolationLog = [];
+
+          const affectedNims = [];
+          App.students.list = App.students.list.map(s => {
+            if ((Number(s.violationCount) || 0) > 0) {
+              const nim = normalizeNimClient(s.nim);
+              if (nim) affectedNims.push(nim);
+              return { ...s, violationCount: 0 };
+            }
+            return s;
+          });
+          saveStudentsToLocal(App.students.list);
+
+          const allSessions = Array.isArray(App.sessions) && App.sessions.length > 0
+            ? App.sessions
+            : (App.room && App.room.pin ? [{ id: 'sess_active', room: App.room }] : []);
+          const activePins = [];
+          allSessions.forEach(sess => {
+            if (!sess || !sess.room) return;
+            if (sess.room.pin) activePins.push(sess.room.pin);
+            if (!Array.isArray(sess.room.players)) return;
+            let changed = false;
+            sess.room.players.forEach(p => {
+              if ((Number(p.violationCount) || 0) > 0) {
+                p.violationCount = 0;
+                changed = true;
+              }
+            });
+            if (changed && sess.room.pin) {
+              broadcastEvent('ROOM_SYNC', sess.room);
+            }
+          });
+
+          if (App.adminToken && !httpRoomsDisabled) {
+            try {
+              const res = await fetch('/api/students/clear-violations', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${App.adminToken}` }
+              });
+              if (res.ok) {
+                const data = await res.json().catch(() => null);
+                if (data && Array.isArray(data.students)) {
+                  mergeStudentsIntoState(data.students, false);
+                }
+              }
+            } catch (err) {}
+          }
+
+          const fb = window.QuranCbtFirebase;
+          if (fb && typeof fb.hostClearViolationHistoryInCloud === 'function') {
+            try {
+              await fb.hostClearViolationHistoryInCloud(affectedNims, activePins);
+            } catch (err) {}
+          }
+
+          SoundFX.correct();
+          updateHostBlockedHeaderBadge();
+          showToast('Seluruh riwayat logout / pelanggaran minimize berhasil dihapus.', 'success');
+          if (App.screen === 'HOST_QUESTION') {
+            updateHostMonitorUI();
+          } else {
+            render();
+          }
+        }
+      );
+    }
+
+    function hostSyncLockedStudentLocallyAndServer(rawNim, studentName, reason, lockedAt, violationCount, sessionPin = '', options = {}) {
       const nim = normalizeNimClient(rawNim);
       if (!nim) return;
       const now = Number(lockedAt) || Date.now();
-      const safeReason = reason || 'Terdeteksi minimize / keluar dari layar ujian.';
+      const safeReason = reason || 'Terdeteksi membuka tab lain / minimize layar ujian.';
       const effectivePin = String(sessionPin || (App.room && App.room.pin) || '');
       const idx = App.students.list.findIndex(s => normalizeNimClient(s.nim) === nim);
       if (idx >= 0) {
@@ -5226,7 +5426,7 @@
       }
       setLocalStudentLock(nim, true, { reason: safeReason, lockedAt: now, pin: effectivePin });
 
-      if (!httpRoomsDisabled) {
+      if (options.notifyServer !== false && !httpRoomsDisabled) {
         fetch(`/api/students/${encodeURIComponent(nim)}/lock`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -5235,7 +5435,8 @@
             playerId: 'nim_' + nim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56),
             name: studentName || nim,
             reason: safeReason,
-            lockedAt: now
+            lockedAt: now,
+            fromHost: true
           })
         }).catch(() => {});
       }
@@ -5246,20 +5447,26 @@
       }
     }
 
-    function hostReceivePlayerViolation(payload, sessionOverride = null) {
+    function hostReceivePlayerViolation(payload, sessionOverride = null, options = {}) {
       if (!payload) return;
       const sess = sessionOverride || (payload.pin ? getHostSessionByPin(payload.pin) : null) || getActiveHostSession();
       const targetRoom = (sess && sess.room) ? sess.room : App.room;
       const isActiveViewed = !sess || sess.id === App.activeSessionId;
 
       const playerId = String(payload.playerId || '');
-      const reason = String(payload.reason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.');
+      const reason = String(payload.reason || 'Terdeteksi membuka tab lain atau meminimize layar ujian CBT.');
       const lockedAt = Number(payload.lockedAt) || Date.now();
 
       const rawPayloadNim = normalizeNimClient(payload.nim || '');
       const target = targetRoom.players.find(p =>
         (playerId && p.id === playerId) || (rawPayloadNim && normalizeNimClient(p.nim) === rawPayloadNim)
       );
+
+      // Abaikan sinyal duplikat untuk kejadian pelanggaran yang sama agar tidak memicu render berulang / layar berkedip
+      if (target && target.locked && Math.abs((Number(target.lockedAt) || 0) - lockedAt) < 10000) {
+        return;
+      }
+
       const nim = rawPayloadNim || extractNimFromPlayer(target) || extractNimFromPlayer({ id: playerId });
       let displayName = payload.name || (target && target.name) || nim || 'Mahasiswa';
       let className = (target && target.className) || '';
@@ -5291,7 +5498,15 @@
       }
 
       if (nim) {
-        hostSyncLockedStudentLocallyAndServer(nim, displayName, reason, lockedAt, nextViolCount, targetRoom.pin);
+        hostSyncLockedStudentLocallyAndServer(
+          nim,
+          displayName,
+          reason,
+          lockedAt,
+          nextViolCount,
+          targetRoom.pin,
+          { notifyServer: !options.fromServer }
+        );
       }
 
       recordHostViolationNotification({
@@ -5305,17 +5520,15 @@
         pin: payload.pin || targetRoom.pin || ''
       });
 
-      broadcastEvent('ROOM_SYNC', targetRoom);
+      if (!options.fromServer) {
+        broadcastEvent('ROOM_SYNC', targetRoom);
+      }
       if (isActiveViewed && App.screen === 'HOST_QUESTION') {
         updateHostMonitorUI();
-      } else if (
-        App.screen === 'HOST_BLOCKED' ||
-        App.screen === 'HOST_STUDENTS' ||
-        App.screen === 'HOST_LOBBY' ||
-        App.screen === 'HOST_FINAL' ||
-        App.screen === 'HOST_QUESTION'
-      ) {
+      } else if (App.screen === 'HOST_BLOCKED') {
         render();
+      } else {
+        updateHostBlockedHeaderBadge();
       }
     }
 
@@ -8254,8 +8467,8 @@
         el.textContent = `${answeredCount}/${totalQ}`;
       });
       document.querySelectorAll('[data-cbt-fab-rem]').forEach((el) => {
-        el.textContent = unansweredCount > 0 ? `· ${unansweredCount} belum` : '· Lengkap ✓';
-        el.className = `text-[11px] font-bold tabular-nums ${unansweredCount > 0 ? 'text-amber-300' : 'text-emerald-300'}`;
+        el.textContent = unansweredCount > 0 ? `${unansweredCount} belum` : 'Lengkap ✓';
+        el.className = `text-[11px] font-extrabold tabular-nums ${unansweredCount > 0 ? 'text-amber-200' : 'text-emerald-200'}`;
       });
       const nextBtn = document.getElementById('cbt-next-q-btn');
       if (nextBtn) nextBtn.textContent = done ? 'Berikutnya →' : 'Lewati →';
@@ -8996,33 +9209,22 @@
       if (lockedList.length === 0) return '';
       const latest = lockedList[0];
       return `
-        <div class="rounded-3xl bg-rose-50 border-2 border-rose-300 p-4 sm:p-5 space-y-3 animate-pop shadow-xs">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="space-y-1 min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-black uppercase tracking-wider">
-                  <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
-                  Notifikasi Pelanggaran Minimize
-                </span>
-                <span class="text-xs font-extrabold text-rose-900 tabular-nums">${lockedList.length} Akun Terblokir</span>
-              </div>
-              <p class="text-xs sm:text-sm font-bold text-rose-950">
-                ${escapeHtml(latest.name)}${latest.nim ? ` (NIM ${escapeHtml(latest.nim)})` : ''}${lockedList.length > 1 ? ` dan ${lockedList.length - 1} mahasiswa lainnya` : ''} terdeteksi meminimize/keluar aplikasi dan otomatis logout.
-              </p>
-              <p class="text-[11px] text-rose-800">
-                ${escapeHtml(latest.lockReason)} · ${formatViolationTimeLabel(latest.lockedAt)}
-              </p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
-              <button type="button" onclick="hostOpenBlockedAccounts()"
-                class="min-h-[38px] px-3.5 py-2 rounded-xl bg-white hover:bg-rose-100 border border-rose-300 text-rose-900 text-xs font-extrabold transition whitespace-nowrap">
-                📋 Buka Menu Akun Terblokir
-              </button>
-              <button type="button" onclick="hostUnlockAllLockedStudents()"
-                class="min-h-[38px] px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold transition whitespace-nowrap shadow-xs">
-                🔓 Buka Blokir Semua (${lockedList.length})
-              </button>
-            </div>
+        <div class="rounded-2xl bg-white border border-slate-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-8 h-8 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center text-sm shrink-0">🔒</span>
+            <p class="text-xs sm:text-sm font-semibold text-slate-800 truncate">
+              <strong class="text-slate-900 tabular-nums">${lockedList.length} akun terkunci</strong> — ${escapeHtml(latest.name)}${latest.nim ? ` (${escapeHtml(latest.nim)})` : ''}${lockedList.length > 1 ? ` +${lockedList.length - 1} lainnya` : ''}
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="hostOpenBlockedAccounts()"
+              class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition whitespace-nowrap">
+              Lihat Daftar
+            </button>
+            <button type="button" onclick="hostUnlockAllLockedStudents()"
+              class="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition whitespace-nowrap">
+              🔓 Reset Semua
+            </button>
           </div>
         </div>
       `;
@@ -9032,39 +9234,34 @@
       const lockedList = getMergedLockedAccounts();
       if (lockedList.length === 0) return '';
       return `
-        <div class="rounded-2xl bg-rose-50 border-2 border-rose-300 p-4 sm:p-5 space-y-3 animate-pop">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="space-y-0.5">
-              <p class="text-xs sm:text-sm font-black text-rose-900">
-                🔒 ${lockedList.length} Mahasiswa Terdeteksi Minimize / Keluar Layar (Akun Terblokir)
-              </p>
-              <p class="text-[11px] sm:text-xs text-rose-800">
-                Seluruh jawaban mahasiswa tersebut otomatis direset ke 0 dan mereka otomatis logout. Klik <strong>Buka Blokir &amp; Reset</strong> agar mahasiswa dapat login kembali.
-              </p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-xs">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <p class="text-xs sm:text-sm font-bold text-slate-900">
+              🔒 ${lockedList.length} Mahasiswa Terkunci (Keluar / Pindah Tab)
+            </p>
+            <div class="flex items-center gap-2 shrink-0">
               <button type="button" onclick="hostOpenBlockedAccounts()"
-                class="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-100 border border-rose-300 text-rose-900 text-xs font-extrabold transition whitespace-nowrap">
-                📋 Menu Akun Terblokir
+                class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition whitespace-nowrap">
+                Menu Akun Terblokir
               </button>
               ${lockedList.length > 1 ? `
                 <button type="button" onclick="hostUnlockAllLockedStudents()"
-                  class="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold transition shrink-0 shadow-xs">
-                  🔓 Buka Blokir Semua (${lockedList.length})
+                  class="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition shrink-0">
+                  🔓 Reset Semua (${lockedList.length})
                 </button>
               ` : ''}
             </div>
           </div>
           <div class="flex flex-wrap gap-2">
             ${lockedList.map(item => `
-              <div class="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-rose-200 text-xs">
+              <div class="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
                 <div class="min-w-0">
-                  <span class="font-bold text-slate-900">${escapeHtml(item.name)}${item.nim ? ` <span class="font-mono text-rose-700">(${escapeHtml(item.nim)})</span>` : ''}</span>
-                  <span class="block text-[10px] text-rose-600 font-semibold">${formatViolationTimeLabel(item.lockedAt)} · ${item.violationCount}x pelanggaran${item.sessionLabel ? ` · ${escapeHtml(item.sessionLabel)}` : ''}${item.lockedPin ? ` (PIN ${escapeHtml(item.lockedPin)})` : ''}</span>
+                  <span class="font-bold text-slate-900">${escapeHtml(item.name)}${item.nim ? ` <span class="font-mono text-slate-600">(${escapeHtml(item.nim)})</span>` : ''}</span>
+                  <span class="block text-[10px] text-slate-500 font-semibold">${formatViolationTimeLabel(item.lockedAt)}${item.sessionLabel ? ` · ${escapeHtml(item.sessionLabel)}` : ''}</span>
                 </div>
                 <button type="button" onclick="hostUnlockStudentAccount('${escapeHtml(item.nim || '')}', '${escapeHtml(item.playerId || '')}', '${escapeHtml(item.lockedPin || '')}')"
-                  class="px-2.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-[11px] transition shrink-0">
-                  🔓 Buka Blokir
+                  class="px-2.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-bold text-[11px] transition shrink-0">
+                  🔓 Reset
                 </button>
               </div>
             `).join('')}
@@ -9090,8 +9287,18 @@
       if (elWorking) elWorking.textContent = String(workingCount);
       if (elSubmitted) elSubmitted.textContent = String(submittedCount);
       if (elLocked) elLocked.textContent = String(lockedCount);
-      if (bannerEl) bannerEl.innerHTML = renderHostLockedAlertBannerHTML();
-      if (listEl) listEl.innerHTML = renderHostMonitorRowsHTML();
+      if (bannerEl) {
+        const nextBannerHtml = renderHostLockedAlertBannerHTML();
+        if (bannerEl.innerHTML !== nextBannerHtml) {
+          bannerEl.innerHTML = nextBannerHtml;
+        }
+      }
+      if (listEl) {
+        const nextListHtml = renderHostMonitorRowsHTML();
+        if (listEl.innerHTML !== nextListHtml) {
+          listEl.innerHTML = nextListHtml;
+        }
+      }
       updateHostBlockedHeaderBadge();
     }
 
@@ -9782,15 +9989,6 @@
           if (cdEl) cdEl.classList.add('hidden');
           revealPodiumSlotDOM(1, false);
           SoundFX.revealGoldChampion();
-
-          // Kilatan emas layar penuh
-          const overlay = document.getElementById('feedback-flash-overlay');
-          if (overlay) {
-            overlay.classList.remove('flash-correct', 'flash-wrong', 'flash-gold');
-            void overlay.offsetWidth;
-            overlay.classList.add('flash-gold');
-            setTimeout(() => overlay.classList.remove('flash-gold'), 550);
-          }
 
           setPodiumCeremonyText(
             '👑 PERINGKAT 1 CBT STUDI QUR\'AN! 🎉',
@@ -10690,7 +10888,13 @@
                 class="px-2.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold transition shadow-xs">
                 🔓 Reset Akun
               </button>
-            ` : ''}
+            ` : (s.violationCount > 0 ? `
+              <button type="button" onclick="hostClearStudentViolationHistory('${escapeHtml(s.nim)}')"
+                class="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold transition"
+                title="Hapus riwayat pelanggaran minimize / buka tab lain">
+                Hapus Riwayat
+              </button>
+            ` : '')}
             <button type="button" onclick="hostEditStudent('${escapeHtml(s.nim)}')"
               class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-teal-700 hover:text-white text-slate-700 text-xs font-bold transition">
               Edit
@@ -11115,49 +11319,92 @@
             `}
           </div>
 
-          <!-- Riwayat Notifikasi Pelanggaran Minimize Sesi Ini -->
-          <div class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Riwayat Notifikasi Pelanggaran Minimize (Live)</h3>
-                <p class="text-xs text-slate-500">Catatan kejadian minimize yang terdeteksi secara real-time di dashboard Dosen pada sesi ini.</p>
-              </div>
-              ${resolvedCount > 0 ? `
-                <button type="button" onclick="hostClearViolationLog()"
-                  class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
-                  Bersihkan Yang Sudah Dibuka
-                </button>
-              ` : ''}
-            </div>
-
-            ${App.hostViolationLog.length === 0 ? `
-              <p class="py-6 text-center text-xs sm:text-sm text-slate-400">Belum ada notifikasi pelanggaran minimize pada sesi ini.</p>
-            ` : `
-              <div class="divide-y divide-slate-100">
-                ${App.hostViolationLog.map(log => `
-                  <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div class="space-y-0.5 min-w-0">
-                      <div class="flex items-center gap-2 flex-wrap">
-                        <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold ${log.resolved ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-100 text-rose-800 border border-rose-200'}">
-                          ${log.resolved ? '✓ Sudah Dibuka' : '🔒 Masih Terblokir'}
-                        </span>
-                        <span class="font-bold text-xs sm:text-sm text-slate-900">${escapeHtml(log.name)}${log.nim ? ` (${escapeHtml(log.nim)})` : ''}</span>
-                        ${log.pin ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px] font-bold">PIN ${escapeHtml(log.pin)}</span>` : ''}
-                        <span class="text-[11px] text-slate-400 tabular-nums">${formatViolationTimeLabel(log.lockedAt)}</span>
-                      </div>
-                      <p class="text-xs text-slate-600">${escapeHtml(log.reason)}</p>
-                    </div>
-                    ${!log.resolved ? `
-                      <button type="button" onclick="hostUnlockStudentAccount('${escapeHtml(log.nim || '')}', '${escapeHtml(log.playerId || '')}', '${escapeHtml(log.pin || '')}')"
-                        class="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold transition shrink-0 self-start sm:self-center">
-                        🔓 Buka Blokir
+          <!-- Riwayat Notifikasi Pelanggaran Minimize / Buka Tab Lain -->
+          ${(() => {
+            const loggedNims = new Set(App.hostViolationLog.map(v => normalizeNimClient(v.nim)).filter(Boolean));
+            const persistedHistoryStudents = App.students.list.filter(s =>
+              (Number(s.violationCount) || 0) > 0 && !s.locked && !loggedNims.has(normalizeNimClient(s.nim))
+            );
+            const hasAnyHistory = App.hostViolationLog.length > 0 || persistedHistoryStudents.length > 0 || App.students.list.some(s => (Number(s.violationCount) || 0) > 0);
+            return `
+              <div class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Riwayat Logout Minimize / Buka Tab Lain</h3>
+                    <p class="text-xs text-slate-500">Catatan kejadian minimize atau pindah tab mahasiswa. Dosen dapat menghapus riwayat per baris atau menghapus seluruhnya.</p>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    ${resolvedCount > 0 ? `
+                      <button type="button" onclick="hostClearViolationLog()"
+                        class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+                        Bersihkan Yang Sudah Dibuka
+                      </button>
+                    ` : ''}
+                    ${hasAnyHistory ? `
+                      <button type="button" onclick="hostClearAllViolationHistory()"
+                        class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 hover:text-white border border-rose-200 text-rose-700 text-xs font-extrabold transition">
+                        🗑️ Hapus Semua Riwayat
                       </button>
                     ` : ''}
                   </div>
-                `).join('')}
+                </div>
+
+                ${App.hostViolationLog.length === 0 && persistedHistoryStudents.length === 0 ? `
+                  <p class="py-6 text-center text-xs sm:text-sm text-slate-400">Belum ada riwayat logout akibat minimize atau buka tab lain.</p>
+                ` : `
+                  <div class="divide-y divide-slate-100">
+                    ${App.hostViolationLog.map(log => `
+                      <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="space-y-0.5 min-w-0">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold ${log.resolved ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-100 text-rose-800 border border-rose-200'}">
+                              ${log.resolved ? '✓ Sudah Dibuka' : '🔒 Masih Terblokir'}
+                            </span>
+                            <span class="font-bold text-xs sm:text-sm text-slate-900">${escapeHtml(log.name)}${log.nim ? ` (${escapeHtml(log.nim)})` : ''}</span>
+                            ${log.pin ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px] font-bold">PIN ${escapeHtml(log.pin)}</span>` : ''}
+                            <span class="text-[11px] text-slate-400 tabular-nums">${formatViolationTimeLabel(log.lockedAt)}</span>
+                          </div>
+                          <p class="text-xs text-slate-600">${escapeHtml(log.reason)}</p>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                          ${!log.resolved ? `
+                            <button type="button" onclick="hostUnlockStudentAccount('${escapeHtml(log.nim || '')}', '${escapeHtml(log.playerId || '')}', '${escapeHtml(log.pin || '')}')"
+                              class="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold transition">
+                              🔓 Buka Blokir
+                            </button>
+                          ` : ''}
+                          <button type="button" onclick="hostDeleteViolationLogItem('${escapeHtml(log.id)}')"
+                            class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-600 hover:text-white text-slate-700 text-xs font-bold transition"
+                            title="Hapus riwayat ini">
+                            Hapus
+                          </button>
+                        </div>
+                      </div>
+                    `).join('')}
+
+                    ${persistedHistoryStudents.map(s => `
+                      <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="space-y-0.5 min-w-0">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">
+                              Riwayat Tersimpan · ${s.violationCount}x
+                            </span>
+                            <span class="font-bold text-xs sm:text-sm text-slate-900">${escapeHtml(s.name)} (${escapeHtml(s.nim)})</span>
+                            ${s.className ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">${escapeHtml(s.className)}</span>` : ''}
+                          </div>
+                          <p class="text-xs text-slate-500">Tercatat pernah terlogout akibat minimize / buka tab lain (${s.violationCount}x). Akun saat ini aktif.</p>
+                        </div>
+                        <button type="button" onclick="hostClearStudentViolationHistory('${escapeHtml(s.nim)}')"
+                          class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-600 hover:text-white text-slate-700 text-xs font-bold transition shrink-0 self-start sm:self-center">
+                          Hapus Riwayat
+                        </button>
+                      </div>
+                    `).join('')}
+                  </div>
+                `}
               </div>
-            `}
-          </div>
+            `;
+          })()}
         </div>
       `;
     }
@@ -12245,37 +12492,64 @@
       const popupNav = App.me.navModalOpen ? renderNavGridAndControlsHTML(true) : null;
 
       return `
-        <div class="w-full space-y-3.5 sm:space-y-5 animate-pop pb-24 lg:pb-8">
-          <!-- Bar Atas Ujian CBT Ringkas & Proporsional di HP -->
-          <div class="glass-card rounded-2xl px-3.5 sm:px-5 py-3 space-y-2">
-            <div class="flex items-center justify-between gap-2.5">
-              <div class="min-w-0 flex-1">
-                <p class="text-[11px] sm:text-xs font-bold text-teal-700 truncate">${escapeHtml(packTitle)}</p>
-                <div class="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-slate-900 tabular-nums">
-                  <span class="whitespace-nowrap">Soal ${activeIdx + 1}/${totalQ}</span>
-                  <span class="text-slate-300" aria-hidden="true">·</span>
-                  <span id="cbt-answered-counter" class="text-emerald-700 whitespace-nowrap">Terjawab ${answeredCount}/${totalQ}</span>
+        <div class="w-full space-y-3 sm:space-y-5 animate-pop pb-6 lg:pb-8">
+          <!-- Bar Atas Ujian CBT + Tombol Navigasi Soal di Atas (Khusus HP / Tablet < lg) -->
+          <div class="sticky top-[58px] sm:top-[68px] z-30 lg:static space-y-2">
+            <div class="glass-card rounded-2xl px-3.5 sm:px-5 py-2.5 sm:py-3 space-y-2 shadow-sm">
+              <div class="flex items-center justify-between gap-2.5">
+                <div class="min-w-0 flex-1">
+                  <p class="text-[11px] sm:text-xs font-bold text-teal-700 truncate">${escapeHtml(packTitle)}</p>
+                  <div class="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-slate-900 tabular-nums">
+                    <span class="whitespace-nowrap">Soal ${activeIdx + 1}/${totalQ}</span>
+                    <span class="text-slate-300" aria-hidden="true">·</span>
+                    <span id="cbt-answered-counter" class="text-emerald-700 whitespace-nowrap">Terjawab ${answeredCount}/${totalQ}</span>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-1.5 sm:gap-2 bg-slate-100 px-2.5 sm:px-3.5 py-1.5 rounded-xl border border-slate-200/80 shrink-0">
+                  <span class="hidden sm:inline text-xs font-bold text-slate-500">Sisa:</span>
+                  <span id="live-timer-text" class="text-base sm:text-xl font-black tabular-nums ${App.room.timeLeft <= 60 ? 'text-rose-600' : App.room.timeLeft <= 300 ? 'text-amber-600' : 'text-teal-800'}">
+                    ${formatDurationMMSS(App.room.timeLeft)}
+                  </span>
                 </div>
               </div>
 
-              <div class="flex items-center gap-1.5 sm:gap-2 bg-slate-100 px-2.5 sm:px-3.5 py-1.5 rounded-xl border border-slate-200/80 shrink-0">
-                <span class="hidden sm:inline text-xs font-bold text-slate-500">Sisa:</span>
-                <span id="live-timer-text" class="text-base sm:text-xl font-black tabular-nums ${App.room.timeLeft <= 60 ? 'text-rose-600' : App.room.timeLeft <= 300 ? 'text-amber-600' : 'text-teal-800'}">
-                  ${formatDurationMMSS(App.room.timeLeft)}
-                </span>
+              <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div id="live-timer-bar" class="h-full bg-gradient-to-r from-teal-600 via-emerald-500 to-amber-500 transition-all duration-1000 ease-linear" style="width: ${pctTime}%"></div>
+              </div>
+
+              <!-- Tombol Navigasi Nomor Soal di Bagian Atas (Khusus HP / Tablet < lg) -->
+              <div class="lg:hidden pt-0.5">
+                <button type="button" onclick="playerOpenNavPopup()" aria-label="Buka daftar nomor soal"
+                  class="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white shadow-xs flex items-center justify-between gap-2 transition">
+                  <span class="flex items-center gap-2 min-w-0">
+                    <svg class="w-4 h-4 text-emerald-200 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+                      <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+                      <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+                      <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+                    </svg>
+                    <span class="text-xs font-extrabold whitespace-nowrap">Navigasi Soal</span>
+                    <span data-cbt-fab-ratio class="px-1.5 py-0.5 rounded-md bg-white/15 text-white text-[11px] font-black tabular-nums">${answeredCount}/${totalQ}</span>
+                  </span>
+                  <span class="flex items-center gap-1.5 shrink-0">
+                    <span data-cbt-fab-rem class="text-[11px] font-extrabold tabular-nums ${unansweredCount > 0 ? 'text-amber-200' : 'text-emerald-200'}">
+                      ${unansweredCount > 0 ? `${unansweredCount} belum` : 'Lengkap ✓'}
+                    </span>
+                    <svg class="w-3.5 h-3.5 text-white/80 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="6 9 12 15 18 9"></polyline>
+                    </svg>
+                  </span>
+                </button>
               </div>
             </div>
-
-            <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-              <div id="live-timer-bar" class="h-full bg-gradient-to-r from-teal-600 via-emerald-500 to-amber-500 transition-all duration-1000 ease-linear" style="width: ${pctTime}%"></div>
-            </div>
-
-            <p class="text-[11px] sm:text-xs text-amber-900 bg-amber-50 border border-amber-200/80 rounded-xl px-2.5 py-1.5 leading-snug">
-              <strong>Pengawasan aktif:</strong> Jangan minimize atau pindah tab, akun akan otomatis logout dan jawaban direset.
-            </p>
           </div>
 
-          <!-- Workspace CBT: HP 1 Kolom Bersih (+ Popup Melayang), Desktop 2 Kolom -->
+          <p class="text-[11px] sm:text-xs text-amber-900 bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-1.5 leading-snug">
+            <strong>Pengawasan aktif:</strong> Jangan minimize atau pindah tab, akun akan otomatis logout dan jawaban direset.
+          </p>
+
+          <!-- Workspace CBT: HP 1 Kolom Bersih (+ Popup Navigasi dari Atas), Desktop 2 Kolom -->
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
             <!-- Kolom Kiri: Lembar Soal Aktif -->
             <div class="lg:col-span-8 space-y-3.5 sm:space-y-5">
@@ -12360,33 +12634,13 @@
             </aside>
           </div>
 
-          <!-- Tombol Melayang Navigasi Nomor Soal (Khusus HP / Tablet < lg) -->
-          <div class="fixed right-3.5 z-40 lg:hidden" style="bottom: max(1rem, env(safe-area-inset-bottom));">
-            <button type="button" onclick="playerOpenNavPopup()" aria-label="Buka daftar nomor soal"
-              class="btn-3d min-h-[48px] px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white shadow-xl shadow-slate-900/25 border border-white/15 flex items-center gap-2.5 transition whitespace-nowrap">
-              <svg class="w-4 h-4 text-teal-300 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
-                <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
-                <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
-                <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
-              </svg>
-              <span class="text-xs font-extrabold">Soal <span data-cbt-fab-ratio class="tabular-nums">${answeredCount}/${totalQ}</span></span>
-              <span data-cbt-fab-rem class="text-[11px] font-bold tabular-nums ${unansweredCount > 0 ? 'text-amber-300' : 'text-emerald-300'}">
-                ${unansweredCount > 0 ? `· ${unansweredCount} belum` : '· Lengkap ✓'}
-              </span>
-            </button>
-          </div>
-
-          <!-- Popup Melayang Daftar Nomor Soal & Filter Belum Dikerjakan -->
+          <!-- Popup Melayang Daftar Nomor Soal (Muncul dari Atas di HP agar Mudah Dijangkau) -->
           ${App.me.navModalOpen && popupNav ? `
             <div id="cbt-nav-popup" onclick="if (event.target === this) playerCloseNavPopup()"
-              class="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-              <div class="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[84dvh] flex flex-col overflow-hidden animate-sheet-up">
-                <!-- Pegangan Tarik Mobile -->
-                <div class="w-10 h-1.5 rounded-full bg-slate-300 mx-auto mt-2.5 sm:hidden shrink-0"></div>
-
+              class="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-start sm:items-center justify-center px-3 pt-16 pb-4 sm:p-4">
+              <div class="w-full sm:max-w-md bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[82dvh] flex flex-col overflow-hidden">
                 <!-- Header Popup -->
-                <div class="px-4 sm:px-5 pt-3 pb-3 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
+                <div class="px-4 sm:px-5 pt-3.5 pb-3 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0">
                   <div class="min-w-0">
                     <h3 class="text-base font-black text-slate-900">Daftar Nomor Soal</h3>
                     <p class="text-xs text-slate-500 font-semibold tabular-nums">
@@ -12413,10 +12667,10 @@
                 </div>
 
                 <!-- Footer Popup: Legenda & Tombol Kumpulkan -->
-                <div class="px-4 sm:px-5 py-3.5 pb-safe border-t border-slate-200/80 bg-slate-50/90 space-y-3 shrink-0">
+                <div class="px-4 sm:px-5 py-3.5 border-t border-slate-200/80 bg-slate-50/90 space-y-3 shrink-0">
                   ${popupNav.legendHtml}
                   <button type="button" onclick="playerCloseNavPopup(); confirmPlayerSubmitExam();"
-                    class="btn-3d w-full min-h-[48px] py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-[0_4px_0_#047857] transition">
+                    class="btn-3d w-full min-h-[46px] py-2.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-[0_4px_0_#047857] transition">
                     ✓ Selesai &amp; Kumpulkan Ujian
                   </button>
                 </div>
@@ -12533,24 +12787,9 @@
       if (App.lastFeedbackRoundKey === roundKey) return;
       App.lastFeedbackRoundKey = roundKey;
 
-      // 1. Efek suara benar / salah + getaran ringan di HP
+      // Efek suara benar / salah tanpa kilatan layar
       if (isCorrect) SoundFX.correct();
       else SoundFX.wrong();
-
-      // 2. Kilatan tepi layar singkat (emerald untuk benar, rose lembut untuk salah)
-      const overlay = document.getElementById('feedback-flash-overlay');
-      if (overlay) {
-        overlay.classList.remove('flash-correct', 'flash-wrong');
-        void overlay.offsetWidth; // paksa reflow agar transisi selalu terpicu
-        overlay.classList.add(isCorrect ? 'flash-correct' : 'flash-wrong');
-        if (feedbackFlashTimer) clearTimeout(feedbackFlashTimer);
-        feedbackFlashTimer = setTimeout(() => {
-          overlay.classList.remove('flash-correct', 'flash-wrong');
-        }, 420);
-      }
-
-      // 3. Animasi partikel canvas (confetti meriah saat benar, percikan silang singkat saat salah)
-      launchResultBurst(isCorrect);
     }
 
     /* ============================================================================

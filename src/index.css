@@ -81,21 +81,15 @@ input, textarea, select {
   box-shadow: 0 5px 0 #064e3b;
 }
 
-/* Animasi Pop-In */
-@keyframes popIn {
-  0% { opacity: 0; transform: scale(0.97) translateY(6px); }
-  100% { opacity: 1; transform: scale(1) translateY(0); }
-}
-.animate-pop {
-  animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes sheetUp {
-  0% { opacity: 0; transform: translateY(24px) scale(0.98); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-.animate-sheet-up {
-  animation: sheetUp 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+/* Transisi bersih tanpa kedipan layar / opacity flicker */
+.animate-pop,
+.animate-sheet-up,
+.animate-pulse,
+.animate-ping,
+.animate-bounce,
+.animate-float,
+.animate-sparkle {
+  animation: none !important;
 }
 
 /* Animasi Podium Naik & Seremoni Dramatis 3 -> 2 -> 1 */
@@ -302,40 +296,27 @@ input, textarea, select {
   animation: wrongIconWobble 0.65s ease-out forwards;
 }
 
-#feedback-flash-overlay {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 55;
-  opacity: 0;
-  transition: opacity 0.35s ease-out;
-}
-#feedback-flash-overlay.flash-correct {
-  background: radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.22) 0%, rgba(16, 185, 129, 0.08) 55%, rgba(5, 150, 105, 0.34) 100%);
-  opacity: 1;
-}
-#feedback-flash-overlay.flash-wrong {
-  background: radial-gradient(circle at 50% 40%, rgba(244, 63, 94, 0.14) 0%, rgba(225, 29, 72, 0.06) 55%, rgba(225, 29, 72, 0.32) 100%);
-  opacity: 1;
-}
+#feedback-flash-overlay,
+#feedback-flash-overlay.flash-correct,
+#feedback-flash-overlay.flash-wrong,
 #feedback-flash-overlay.flash-gold {
-  background: radial-gradient(circle at 50% 35%, rgba(254, 240, 138, 0.45) 0%, rgba(250, 204, 21, 0.24) 48%, rgba(217, 119, 6, 0.38) 100%);
-  opacity: 1;
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .animate-pop, .animate-sheet-up, .animate-float, .podium-1, .podium-2, .podium-3,
-  .podium-dramatic-rise, .podium-dramatic-rise-gold, .animate-crown-drop,
-  .podium-charging-bronze, .podium-charging-silver, .podium-charging-gold,
-  .animate-suspense-banner, .animate-countdown-beat, .podium-gold-halo,
-  .animate-correct-card, .animate-correct-icon, .animate-points-pop,
-  .animate-sparkle, .animate-wrong-card, .animate-wrong-icon {
-    animation: none !important;
-  }
-  .lb-race-row {
-    transition: none !important;
-    transform: none !important;
-  }
+.podium-charging-bronze,
+.podium-charging-silver,
+.podium-charging-gold,
+.podium-gold-halo,
+.animate-correct-card,
+.animate-correct-icon,
+.animate-points-pop,
+.animate-wrong-card,
+.animate-wrong-icon,
+.animate-suspense-banner,
+.animate-countdown-beat {
+  animation: none !important;
 }
 
 /* Kartu bersih & elegan (single elevation) */

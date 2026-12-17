@@ -704,9 +704,11 @@ async function startServer() {
         )
       : undefined;
 
+    const fromHost = Boolean(req.body?.fromHost);
+
     if (entry && (entry.state.phase === 'QUESTION' || entry.state.phase === 'FINAL') && targetPlayer && !targetPlayer.submitted) {
       const alreadyLockedSameEvent = Boolean(
-        targetPlayer.locked && Math.abs((targetPlayer.lockedAt || 0) - lockedAt) < 4000
+        targetPlayer.locked && Math.abs((targetPlayer.lockedAt || 0) - lockedAt) < 10000
       );
       targetPlayer.score = 0;
       targetPlayer.lastDelta = 0;
@@ -727,22 +729,24 @@ async function startServer() {
       }
       entry.updatedAt = now;
 
-      if (entry.hostSocket && entry.hostSocket.readyState === WebSocket.OPEN) {
-        sendJson(entry.hostSocket, {
-          type: 'PLAYER_VIOLATION',
-          payload: {
-            pin,
-            playerId: targetPlayer.id,
-            nim,
-            name: targetPlayer.name || studentName || nim,
-            reason,
-            lockedAt,
-            violationCount: targetPlayer.violationCount || 1,
-          },
-          ts: now,
-        });
+      if (!alreadyLockedSameEvent && !fromHost) {
+        if (entry.hostSocket && entry.hostSocket.readyState === WebSocket.OPEN) {
+          sendJson(entry.hostSocket, {
+            type: 'PLAYER_VIOLATION',
+            payload: {
+              pin,
+              playerId: targetPlayer.id,
+              nim,
+              name: targetPlayer.name || studentName || nim,
+              reason,
+              lockedAt,
+              violationCount: targetPlayer.violationCount || 1,
+            },
+            ts: now,
+          });
+        }
+        broadcastRoomSync(entry);
       }
-      broadcastRoomSync(entry);
     }
 
     let rosterEntry = studentRoster.get(nim);
@@ -884,6 +888,84 @@ async function startServer() {
     }
 
     res.json({ ok: true, unlockedCount, students: getSortedStudentRoster() });
+  });
+
+  // Endpoint khusus Dosen: hapus seluruh riwayat pelanggaran minimize/buka tab lain (reset violationCount)
+  app.post('/api/students/clear-violations', (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    if (!getValidSession(token)) {
+      res.status(401).json({ ok: false, error: 'Sesi Dosen tidak valid. Silakan login kembali.' });
+      return;
+    }
+
+    const now = Date.now();
+    let clearedCount = 0;
+    for (const [nim, rec] of studentRoster.entries()) {
+      if ((rec.violationCount || 0) > 0) {
+        rec.violationCount = 0;
+        rec.updatedAt = now;
+        studentRoster.set(nim, rec);
+        clearedCount++;
+      }
+    }
+    if (clearedCount > 0) saveStudentsToDisk();
+
+    for (const entry of rooms.values()) {
+      let modified = false;
+      for (const p of entry.state.players) {
+        if ((p.violationCount || 0) > 0) {
+          p.violationCount = 0;
+          modified = true;
+        }
+      }
+      if (modified) {
+        entry.updatedAt = now;
+        broadcastRoomSync(entry);
+      }
+    }
+
+    res.json({ ok: true, clearedCount, students: getSortedStudentRoster() });
+  });
+
+  // Endpoint khusus Dosen: hapus riwayat pelanggaran satu mahasiswa berdasarkan NIM
+  app.post('/api/students/:nim/clear-violations', (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    if (!getValidSession(token)) {
+      res.status(401).json({ ok: false, error: 'Sesi Dosen tidak valid. Silakan login kembali.' });
+      return;
+    }
+    const nim = normalizeNimValue(req.params.nim);
+    if (!NIM_REGEX.test(nim)) {
+      res.status(400).json({ ok: false, error: 'Format NIM tidak valid.' });
+      return;
+    }
+
+    const now = Date.now();
+    const rosterEntry = studentRoster.get(nim);
+    if (rosterEntry) {
+      rosterEntry.violationCount = 0;
+      rosterEntry.updatedAt = now;
+      studentRoster.set(nim, rosterEntry);
+      saveStudentsToDisk();
+    }
+
+    for (const entry of rooms.values()) {
+      let modified = false;
+      for (const p of entry.state.players) {
+        if (normalizeNimValue(p.nim) === nim || p.id === `nim_${nim.toLowerCase()}`) {
+          if ((p.violationCount || 0) > 0) {
+            p.violationCount = 0;
+            modified = true;
+          }
+        }
+      }
+      if (modified) {
+        entry.updatedAt = now;
+        broadcastRoomSync(entry);
+      }
+    }
+
+    res.json({ ok: true, student: rosterEntry || null, students: getSortedStudentRoster() });
   });
 
   // Endpoint khusus Dosen: hapus seluruh Data Mahasiswa
