@@ -500,6 +500,18 @@
           "type": "object",
           "description": "Optional bounded map (<= 60 entries) of lecturer manual grading overrides (boolean true=Benar, false=Salah) keyed by canonical question ID (q_<index>)."
         },
+        "draftAnswers": {
+          "type": "object",
+          "description": "Optional bounded map (<= 200 entries) storing in-progress student answers keyed by question index so students can resume seamlessly after logout or connection drops."
+        },
+        "draftArrange": {
+          "type": "object",
+          "description": "Optional bounded map (<= 200 entries) storing in-progress word arrangement drafts keyed by question index."
+        },
+        "draftActiveQ": {
+          "type": "integer",
+          "description": "Optional last active question index viewed by the student (0..200) for resume."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

@@ -353,6 +353,7 @@ service cloud.firestore {
           'answerTimeLeft', 'answeredCount', 'submitted', 'submittedAt',
           'locked', 'lockedAt', 'lockReason', 'violationCount',
           'isianResponses', 'isianOverrides',
+          'draftAnswers', 'draftArrange', 'draftActiveQ',
           'createdAt', 'updatedAt'
         ]) &&
         isValidShortId(data.id) &&
@@ -387,6 +388,9 @@ service cloud.firestore {
         data.violationCount is int && data.violationCount >= 0 && data.violationCount <= 50 &&
         (!('isianResponses' in data) || (data.isianResponses is map && data.isianResponses.size() <= 60)) &&
         (!('isianOverrides' in data) || (data.isianOverrides is map && data.isianOverrides.size() <= 60)) &&
+        (!('draftAnswers' in data) || (data.draftAnswers is map && data.draftAnswers.size() <= 200)) &&
+        (!('draftArrange' in data) || (data.draftArrange is map && data.draftArrange.size() <= 200)) &&
+        (!('draftActiveQ' in data) || (data.draftActiveQ is int && data.draftActiveQ >= 0 && data.draftActiveQ <= 200)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -412,7 +416,10 @@ service cloud.firestore {
         data.lockReason == '' &&
         data.violationCount == 0 &&
         (!('isianResponses' in data) || data.isianResponses.size() == 0) &&
-        (!('isianOverrides' in data) || data.isianOverrides.size() == 0);
+        (!('isianOverrides' in data) || data.isianOverrides.size() == 0) &&
+        (!('draftAnswers' in data) || data.draftAnswers.size() == 0) &&
+        (!('draftArrange' in data) || data.draftArrange.size() == 0) &&
+        (!('draftActiveQ' in data) || data.draftActiveQ == 0);
     }
 
     function isStudentDocUpdateAllowed(oldData, newData, nim) {
@@ -481,32 +488,37 @@ service cloud.firestore {
         newData.createdAt == oldData.createdAt &&
         newData.updatedAt == request.time &&
         (
-          // Tier 2A: Student updates live answeredCount progress while CBT is active, unlocked, and not submitted
+          // Tier 2A: Student updates live answeredCount & in-progress draft answers while CBT is active and not submitted (auto-clears legacy locks on resume)
           (
             oldData.isBot == false &&
             oldData.submitted == false &&
-            oldData.locked == false &&
             newData.submitted == false &&
             newData.locked == false &&
+            (!('lockedAt' in newData) || newData.lockedAt == 0) &&
+            (!('lockReason' in newData) || newData.lockReason == '') &&
             roomPhase == 'QUESTION' &&
             newData.diff(oldData).affectedKeys().hasOnly([
-              'answeredCount', 'updatedAt'
+              'answeredCount', 'draftAnswers', 'draftArrange', 'draftActiveQ',
+              'locked', 'lockedAt', 'lockReason', 'updatedAt'
             ])
           ) ||
-          // Tier 2B: Student finalizes & locks CBT exam submission once (only if unlocked; cannot set isianOverrides)
+          // Tier 2B: Student finalizes & locks CBT exam submission once (cannot set isianOverrides)
           (
             oldData.isBot == false &&
             oldData.submitted == false &&
-            oldData.locked == false &&
             newData.submitted == true &&
             newData.locked == false &&
+            (!('lockedAt' in newData) || newData.lockedAt == 0) &&
+            (!('lockReason' in newData) || newData.lockReason == '') &&
             (roomPhase == 'QUESTION' || roomPhase == 'FINAL') &&
             newData.diff(oldData).affectedKeys().hasOnly([
               'answeredCount', 'submitted', 'submittedAt', 'correctCount',
-              'objCorrectCount', 'score', 'answerTimeLeft', 'isianResponses', 'updatedAt'
+              'objCorrectCount', 'score', 'answerTimeLeft', 'isianResponses',
+              'draftAnswers', 'draftArrange', 'draftActiveQ',
+              'locked', 'lockedAt', 'lockReason', 'updatedAt'
             ])
           ) ||
-          // Tier 2C: One-way student self-lock & answer reset upon minimize / screen-exit violation
+          // Tier 2C: One-way student self-lock & answer reset upon minimize / screen-exit violation (legacy compatibility)
           (
             oldData.isBot == false &&
             oldData.submitted == false &&
@@ -543,7 +555,8 @@ service cloud.firestore {
               'streak', 'correctCount', 'objCorrectCount', 'answeredQIndex', 'answerOption',
               'answerWords', 'answerTimeLeft', 'answeredCount', 'submitted',
               'submittedAt', 'locked', 'lockedAt', 'lockReason', 'violationCount',
-              'isianResponses', 'isianOverrides', 'updatedAt'
+              'isianResponses', 'isianOverrides', 'draftAnswers', 'draftArrange', 'draftActiveQ',
+              'updatedAt'
             ])
           )
         );
@@ -1055,7 +1068,10 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/liveRooms/$(pin)) &&
-          get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase == 'LOBBY' &&
+          (
+            get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase == 'LOBBY' ||
+            get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase == 'QUESTION'
+          ) &&
           (
             isVerifiedRoomHost(pin) ||
             isFreshStudentJoin(incoming())

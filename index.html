@@ -58,13 +58,6 @@
           <span id="host-results-badge" class="px-1.5 py-0.5 rounded-md bg-teal-700 text-white text-[11px] font-black tabular-nums">0</span>
         </button>
 
-        <button id="host-blocked-btn" type="button" onclick="hostOpenBlockedAccounts()" title="Menu Akun Terblokir & Notifikasi Pelanggaran Minimize"
-          class="hidden min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5">
-          <span>🔒</span>
-          <span class="hidden sm:inline">Akun Terblokir</span>
-          <span id="host-blocked-badge" class="px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-black tabular-nums">0</span>
-        </button>
-
         <button id="fullscreen-toggle-btn" type="button" onclick="toggleAppFullscreen()" title="Layar Penuh (Fullscreen)" aria-label="Layar Penuh"
           class="min-h-[40px] min-w-[40px] w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200/80 text-slate-700 transition text-sm font-semibold flex items-center justify-center shrink-0">
           <svg id="fullscreen-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -2958,7 +2951,7 @@
             }
           }
         } else if (msg.type === 'PLAYER_PROGRESS') {
-          hostReceiveCbtProgress(msg.payload.playerId, msg.payload.answeredCount, targetSess);
+          hostReceiveCbtProgress(msg.payload.playerId, msg.payload.answeredCount, targetSess, msg.payload);
         } else if (msg.type === 'PLAYER_CBT_SUBMIT') {
           hostReceiveCbtSubmit(msg.payload.playerId, msg.payload, targetSess);
         } else if (msg.type === 'PLAYER_VIOLATION') {
@@ -3710,95 +3703,21 @@
     }
 
     function getMergedLockedAccounts() {
-      const byKey = new Map();
-      const sessionRooms = Array.isArray(App.sessions) && App.sessions.length > 0
-        ? App.sessions
-        : (App.room && App.room.pin ? [{ id: 'sess_active', label: 'Sesi 1', room: App.room }] : []);
-      const roster = Array.isArray(App.students && App.students.list) ? App.students.list : [];
-
-      sessionRooms.forEach(sess => {
-        if (!sess || !sess.room) return;
-        const pin = String(sess.room.pin || '');
-        const sessLabel = String(sess.label || (pin ? `PIN ${pin}` : 'Sesi Ujian'));
-        const roomPlayers = Array.isArray(sess.room.players) ? sess.room.players : [];
-        roomPlayers.forEach(p => {
-          if (!p || !p.locked || p.submitted) return;
-          const nim = extractNimFromPlayer(p);
-          const key = nim ? `nim:${nim.toLowerCase()}` : `id:${pin}:${String(p.id || '')}`;
-          const prev = byKey.get(key);
-          const lockedAt = Number(p.lockedAt) || 0;
-          if (!prev || lockedAt >= (prev.lockedAt || 0)) {
-            byKey.set(key, {
-              key,
-              nim,
-              playerId: String(p.id || (nim ? 'nim_' + nim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56) : '')),
-              name: p.name || nim || 'Mahasiswa',
-              className: p.className || '',
-              avatar: p.avatar || AVATARS[0],
-              lockReason: p.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-              lockedAt,
-              violationCount: Math.max(1, Number(p.violationCount) || 1),
-              lockedPin: pin,
-              sessionLabel: sessLabel,
-              inRoom: true,
-              inRoster: Boolean(prev && prev.inRoster)
-            });
-          }
-        });
-      });
-
-      roster.forEach(s => {
-        if (!s || !s.locked) return;
-        const nim = normalizeNimClient(s.nim || '');
-        if (!nim) return;
-        const key = `nim:${nim.toLowerCase()}`;
-        const existing = byKey.get(key);
-        const derivedPid = 'nim_' + nim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56);
-        if (existing) {
-          existing.nim = nim;
-          existing.name = s.name || existing.name;
-          existing.className = s.className || existing.className;
-          existing.lockReason = existing.lockReason || s.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.';
-          existing.lockedAt = Math.max(existing.lockedAt || 0, Number(s.lockedAt) || 0);
-          existing.violationCount = Math.max(existing.violationCount || 1, Number(s.violationCount) || 1);
-          existing.lockedPin = existing.lockedPin || s.lockedPin || '';
-          existing.inRoster = true;
-        } else {
-          const pin = s.lockedPin || '';
-          const matchedSess = pin ? getHostSessionByPin(pin) : null;
-          byKey.set(key, {
-            key,
-            nim,
-            playerId: derivedPid,
-            name: s.name || nim,
-            className: s.className || '',
-            avatar: AVATARS[0],
-            lockReason: s.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-            lockedAt: Number(s.lockedAt) || 0,
-            violationCount: Math.max(1, Number(s.violationCount) || 1),
-            lockedPin: pin,
-            sessionLabel: matchedSess ? matchedSess.label : (pin ? `PIN ${pin}` : ''),
-            inRoom: false,
-            inRoster: true
-          });
-        }
-      });
-
-      return Array.from(byKey.values()).sort((a, b) => (b.lockedAt || 0) - (a.lockedAt || 0));
+      return [];
     }
 
     function updateHostBlockedHeaderBadge() {
       const btn = document.getElementById('host-blocked-btn');
-      const badge = document.getElementById('host-blocked-badge');
       const resultsBtn = document.getElementById('host-results-btn');
       const resultsBadge = document.getElementById('host-results-badge');
       const globalBanner = document.getElementById('host-global-violation-banner');
 
+      if (btn) {
+        btn.classList.add('hidden');
+        btn.classList.remove('inline-flex');
+      }
+
       if (App.role !== 'HOST' || App.screen === 'LANDING' || App.screen === 'HOST_LOGIN') {
-        if (btn) {
-          btn.classList.add('hidden');
-          btn.classList.remove('inline-flex');
-        }
         if (resultsBtn) {
           resultsBtn.classList.add('hidden');
           resultsBtn.classList.remove('inline-flex');
@@ -3823,34 +3742,8 @@
           : 'px-1.5 py-0.5 rounded-md bg-teal-700 text-white text-[11px] font-black tabular-nums';
       }
 
-      const lockedList = getMergedLockedAccounts();
-      const count = lockedList.length;
-
-      if (btn) {
-        btn.classList.remove('hidden');
-        btn.classList.add('inline-flex');
-        if (count > 0) {
-          btn.className = 'inline-flex min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 border border-rose-700 text-white transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5 shadow-sm';
-        } else if (App.screen === 'HOST_BLOCKED') {
-          btn.className = 'inline-flex min-h-[40px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-900 text-white transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5';
-        } else {
-          btn.className = 'inline-flex min-h-[40px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 transition text-xs font-extrabold whitespace-nowrap shrink-0 items-center gap-1.5';
-        }
-      }
-      if (badge) {
-        badge.textContent = String(count);
-        if (count > 0) {
-          badge.className = 'px-1.5 py-0.5 rounded-md bg-white text-rose-700 text-[11px] font-black tabular-nums';
-        } else {
-          badge.className = 'px-1.5 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-black tabular-nums';
-        }
-      }
-
-      if (globalBanner && App.screen !== 'HOST_BLOCKED' && App.screen !== 'HOST_QUESTION') {
-        const nextBannerHtml = renderHostGlobalViolationAlertHTML();
-        if (globalBanner.innerHTML !== nextBannerHtml) {
-          globalBanner.innerHTML = nextBannerHtml;
-        }
+      if (globalBanner && globalBanner.innerHTML !== '') {
+        globalBanner.innerHTML = '';
       }
     }
 
@@ -5793,11 +5686,8 @@
 
     function getFilteredStudentList() {
       const q = String(App.students.search || '').trim().toLowerCase();
-      const mode = App.students.filterMode || 'all';
-      let list = Array.isArray(App.students.list) ? App.students.list : [];
-      if (mode === 'locked') {
-        list = list.filter(s => Boolean(s.locked));
-      }
+      App.students.filterMode = 'all';
+      const list = Array.isArray(App.students.list) ? App.students.list : [];
       if (!q) return list;
       return list.filter(s =>
         String(s.nim || '').toLowerCase().includes(q) ||
@@ -6140,23 +6030,14 @@
 
     function hostOpenBlockedAccounts() {
       SoundFX.click();
-      if (App.screen && App.screen.startsWith('HOST_') && App.screen !== 'HOST_BLOCKED' && App.screen !== 'HOST_LOGIN') {
-        App.hostReturnScreen = App.screen;
-      }
-      App.screen = 'HOST_BLOCKED';
-      render();
-      if (App.firebase && App.firebase.connected && App.firebase.user) {
-        attachCloudStudentsAndAutoPush();
-      }
-      hostRefreshBlockedAndPlayers(true);
       stopHostBlockedPoll();
-      hostBlockedPollTimer = setInterval(() => {
-        if (App.role !== 'HOST' || App.screen !== 'HOST_BLOCKED') {
-          stopHostBlockedPoll();
-          return;
-        }
-        hostRefreshBlockedAndPlayers(true);
-      }, 5000);
+      const fallback = App.room.phase === 'QUESTION'
+        ? 'HOST_QUESTION'
+        : App.room.phase === 'FINAL'
+          ? 'HOST_FINAL'
+          : 'HOST_LOBBY';
+      App.screen = fallback;
+      render();
     }
 
     function hostCloseBlockedAccounts() {
@@ -6342,7 +6223,7 @@
           roundScore2Client(e.score),
           summary.objPoints,
           summary.isianPoints,
-          e.submitted ? 'Selesai' : (e.locked ? 'Terkunci' : 'Belum Kumpul'),
+          e.submitted ? 'Selesai' : 'Belum Kumpul',
           summary.pin,
           summary.sessionLabel
         ]);
@@ -6664,38 +6545,11 @@
       if (target && !target.submitted) {
         displayName = target.name || displayName;
         if (nim && !target.nim) target.nim = nim;
-        const alreadyLocked = Boolean(target.locked);
-        target.score = 0;
-        target.lastDelta = 0;
-        target.lastBasePoints = 0;
-        target.lastStreakBonus = 0;
-        target.streak = 0;
-        target.correctCount = 0;
-        target.currentAnswer = null;
-        target.answeredQIndex = -1;
-        target.answerTimeLeft = 0;
-        target.answeredCount = 0;
-        target.submitted = false;
-        target.submittedAt = 0;
-        target.locked = true;
+        target.locked = false;
         target.lockedAt = lockedAt;
         target.lockReason = reason;
-        target.violationCount = alreadyLocked
-          ? Math.max(Number(target.violationCount) || 1, nextViolCount)
-          : Math.max(nextViolCount, (Number(target.violationCount) || 0) + 1);
+        target.violationCount = Math.max(nextViolCount, (Number(target.violationCount) || 0) + 1);
         nextViolCount = target.violationCount;
-      }
-
-      if (nim) {
-        hostSyncLockedStudentLocallyAndServer(
-          nim,
-          displayName,
-          reason,
-          lockedAt,
-          nextViolCount,
-          targetRoom.pin,
-          { notifyServer: !options.fromServer }
-        );
       }
 
       recordHostViolationNotification({
@@ -6753,8 +6607,8 @@
       const targetPin = preferredPin || (matchedSession && matchedSession.room && matchedSession.room.pin) || (studentObj && studentObj.lockedPin) || App.room.pin || '';
 
       openModal(
-        `Buka Blokir & Reset Akun ${displayName}?`,
-        `Akun ${displayName}${nim ? ` (NIM ${nim})` : ''} akan dibuka kembali dari status terblokir dengan kondisi seluruh jawaban tetap tereset (0 terjawab). Mahasiswa dapat login kembali untuk mengerjakan ujian dari awal.`,
+        `Buka Blokir Akun ${displayName}?`,
+        `Akun ${displayName}${nim ? ` (NIM ${nim})` : ''} akan dibuka kembali dari status terblokir tanpa mereset jawaban yang sudah diisi. Mahasiswa dapat langsung login kembali dan melanjutkan ujian.`,
         async () => {
           let cloudResult = { ok: true, playerUnlocked: false, studentUnlocked: false, studentStillLocked: false, needsGoogleAuth: false };
           const fb = window.QuranCbtFirebase;
@@ -6826,18 +6680,6 @@
               rp.locked = false;
               rp.lockedAt = 0;
               rp.lockReason = '';
-              rp.score = 0;
-              rp.lastDelta = 0;
-              rp.lastBasePoints = 0;
-              rp.lastStreakBonus = 0;
-              rp.streak = 0;
-              rp.correctCount = 0;
-              rp.currentAnswer = null;
-              rp.answeredQIndex = -1;
-              rp.answerTimeLeft = 0;
-              rp.answeredCount = 0;
-              rp.submitted = false;
-              rp.submittedAt = 0;
               if (sess.room.pin) {
                 broadcastEvent('ROOM_SYNC', sess.room);
               }
@@ -6852,7 +6694,7 @@
 
           SoundFX.correct();
           updateHostBlockedHeaderBadge();
-          showToast(`Akun ${displayName}${nim ? ` (${nim})` : ''} berhasil dibuka & direset! Mahasiswa kini dapat login kembali.`, 'success');
+          showToast(`Akun ${displayName}${nim ? ` (${nim})` : ''} berhasil dibuka! Mahasiswa kini dapat login kembali dan melanjutkan ujian.`, 'success');
           if (App.screen === 'HOST_QUESTION') {
             updateHostMonitorUI();
           } else {
@@ -6869,7 +6711,7 @@
 
       openModal(
         `Buka Blokir Semua Akun (${totalLocked} Mahasiswa)?`,
-        `Seluruh ${totalLocked} akun mahasiswa yang sedang terblokir akan dibuka kembali dan jawaban tetap tereset (0 terjawab) agar dapat login kembali. Lanjutkan?`,
+        `Seluruh ${totalLocked} akun mahasiswa yang terblokir akan dibuka kembali agar dapat login ulang dan melanjutkan ujian tanpa mereset jawaban. Lanjutkan?`,
         async () => {
           const fb = window.QuranCbtFirebase;
           const cloudResults = [];
@@ -7563,7 +7405,7 @@
       });
     }
 
-    function hostReceiveCbtProgress(playerId, answeredCount, sessionOverride = null) {
+    function hostReceiveCbtProgress(playerId, answeredCount, sessionOverride = null, fullPayload = null) {
       const sess = sessionOverride || getActiveHostSession();
       const targetRoom = (sess && sess.room) ? sess.room : App.room;
       const isActiveViewed = !sess || sess.id === App.activeSessionId;
@@ -7571,6 +7413,17 @@
       const player = targetRoom.players.find(p => p.id === playerId);
       if (!player || player.submitted) return;
       player.answeredCount = Math.max(0, Math.min(targetRoom.questions.length, Math.floor(Number(answeredCount) || 0)));
+      if (fullPayload && typeof fullPayload === 'object') {
+        if (fullPayload.draftAnswers && typeof fullPayload.draftAnswers === 'object') {
+          player.draftAnswers = fullPayload.draftAnswers;
+        }
+        if (fullPayload.draftArrange && typeof fullPayload.draftArrange === 'object') {
+          player.draftArrange = fullPayload.draftArrange;
+        }
+        if (typeof fullPayload.draftActiveQ === 'number') {
+          player.draftActiveQ = fullPayload.draftActiveQ;
+        }
+      }
       if (isActiveViewed && App.screen === 'HOST_QUESTION') {
         updateHostMonitorUI();
       }
@@ -9063,6 +8916,16 @@
             forceKickPlayerToLanding('Anda dikeluarkan dari ruang tunggu oleh Dosen/Pengawas.');
             return;
           }
+          if (!App.me.submitted) {
+            const myCloudDraft = cloudPlayers.find(p => p.id === App.me.id);
+            if (myCloudDraft) {
+              if (myCloudDraft.submitted) {
+                App.me.submitted = true;
+              } else if (mergeCloudDraftIntoStudentState(myCloudDraft) && App.screen === 'PLAYER_QUESTION') {
+                render();
+              }
+            }
+          }
           if (App.me.submitted) {
             const myCloud = cloudPlayers.find(p => p.id === App.me.id);
             if (myCloud && myCloud.submitted) {
@@ -9242,77 +9105,9 @@
       }
 
       const studentPlayerId = 'nim_' + cleanNim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56);
-      const localLock = getLocalStudentLock(cleanNim);
-      const stillPendingViol = loadPendingStudentViolation();
-      const hasUnsyncedViolForNim = Boolean(
-        stillPendingViol && normalizeNimClient(stillPendingViol.nim) === cleanNim
-      );
-
-      // Cek status kunci akun (jika pernah terdeteksi minimize/keluar layar ujian)
-      if (studentRecord.locked === true) {
-        setLocalStudentLock(cleanNim, true, {
-          reason: studentRecord.lockReason || 'Terdeteksi minimize / keluar layar ujian.',
-          lockedAt: studentRecord.lockedAt || Date.now(),
-          pin: studentRecord.lockedPin || (localLock && localLock.pin) || ''
-        });
-        App.me.lockNotice = {
-          nim: studentRecord.nim,
-          name: studentRecord.name,
-          reason: studentRecord.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-          lockedAt: studentRecord.lockedAt || Date.now()
-        };
-        App.me.loginError = '';
-        SoundFX.wrong();
-        render();
-        return;
-      }
-
-      // Jika ada kunci lokal dari ruang ujian terakhir, verifikasi juga dokumen peserta di liveRooms/{pin}/players/{playerId}
-      // agar mahasiswa tetap terblokir apabila status kunci tercatat di ruang ujian aktif
-      if (localLock && localLock.locked) {
-        if (hasUnsyncedViolForNim || studentRecord._source === 'local') {
-          App.me.lockNotice = {
-            nim: studentRecord.nim,
-            name: studentRecord.name,
-            reason: localLock.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-            lockedAt: localLock.lockedAt || Date.now()
-          };
-          App.me.loginError = '';
-          SoundFX.wrong();
-          render();
-          return;
-        }
-        let roomStillLocked = false;
-        let roomLockReason = localLock.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.';
-        let roomLockedAt = localLock.lockedAt || Date.now();
-        if (localLock.pin && /^\d{6}$/.test(String(localLock.pin))) {
-          const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(1800);
-          if (fb && typeof fb.playerCheckRoomLock === 'function') {
-            const roomLockCheck = await fb.playerCheckRoomLock(String(localLock.pin), studentPlayerId).catch(() => null);
-            if (roomLockCheck && roomLockCheck.locked) {
-              roomStillLocked = true;
-              roomLockReason = roomLockCheck.lockReason || roomLockReason;
-              roomLockedAt = roomLockCheck.lockedAt || roomLockedAt;
-            }
-          }
-        }
-        if (roomStillLocked) {
-          App.me.lockNotice = {
-            nim: studentRecord.nim,
-            name: studentRecord.name,
-            reason: roomLockReason,
-            lockedAt: roomLockedAt
-          };
-          App.me.loginError = '';
-          SoundFX.wrong();
-          render();
-          return;
-        }
-        if (studentRecord.locked === false && (studentRecord._source === 'firestore' || studentRecord._source === 'server')) {
-          // Server / Cloud mengonfirmasi Dosen sudah mereset akun -> bersihkan tanda kunci lokal
-          setLocalStudentLock(cleanNim, false);
-        }
-      }
+      // Peraturan terbaru: mahasiswa yang sempat terlogout atau terkunci sebelumnya dapat langsung login kembali dan melanjutkan tanpa reset jawaban
+      setLocalStudentLock(cleanNim, false);
+      clearPendingStudentViolation(cleanNim);
 
       // NIM valid & aktif -> lanjut ke layar input PIN Ujian (wajib)
       App.role = 'PLAYER';
@@ -9382,34 +9177,12 @@
       let viaFirestore = false;
 
       try {
-        // Pastikan status kunci NIM masih aman sebelum masuk ruang ujian
+        // Pastikan NIM terdaftar & bersihkan tanda kunci lokal lama agar bisa langsung melanjutkan
         const freshStudent = await lookupRegisteredStudentByNim(cleanNim).catch(() => null);
         if (freshStudent) {
           studentRecord = freshStudent;
-          if (freshStudent.locked === true) {
-            setLocalStudentLock(cleanNim, true, {
-              reason: freshStudent.lockReason || 'Terdeteksi minimize / keluar layar ujian.',
-              lockedAt: freshStudent.lockedAt || Date.now()
-            });
-            clearPlayerSession();
-            App.role = null;
-            App.screen = 'LANDING';
-            App.landingTab = 'student';
-            App.me.enteredPin = '';
-            App.me.lockNotice = {
-              nim: freshStudent.nim,
-              name: freshStudent.name,
-              reason: freshStudent.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-              lockedAt: freshStudent.lockedAt || Date.now()
-            };
-            App.me.loginError = '';
-            SoundFX.wrong();
-            render();
-            return;
-          } else if (freshStudent.locked === false) {
-            setLocalStudentLock(cleanNim, false);
-          }
         }
+        setLocalStudentLock(cleanNim, false);
 
         if (submitBtn) submitBtn.textContent = 'Menghubungkan ke Ruang Ujian...';
 
@@ -9479,33 +9252,9 @@
         : null;
       const alreadyInRoom = Boolean(existingRoomPlayer);
 
-      // Pastikan peserta juga tidak terkunci pada dokumen ruang ujian aktif
-      if (existingRoomPlayer && existingRoomPlayer.locked) {
-        setLocalStudentLock(cleanNim, true, {
-          reason: existingRoomPlayer.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-          lockedAt: existingRoomPlayer.lockedAt || Date.now(),
-          pin: targetPin
-        });
-        clearPlayerSession();
-        App.role = null;
-        App.screen = 'LANDING';
-        App.landingTab = 'student';
-        App.me.enteredPin = '';
-        App.me.lockNotice = {
-          nim: studentRecord.nim,
-          name: studentRecord.name,
-          reason: existingRoomPlayer.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-          lockedAt: existingRoomPlayer.lockedAt || Date.now()
-        };
-        App.me.loginError = '';
-        SoundFX.wrong();
-        render();
-        return;
-      }
-
-      if (foundRoom.phase !== 'LOBBY' && !alreadyInRoom) {
+      if (foundRoom.phase !== 'LOBBY' && foundRoom.phase !== 'QUESTION' && !alreadyInRoom) {
         App.me.lockNotice = null;
-        App.me.loginError = `Sesi ujian CBT dengan PIN ${targetPin} sudah dimulai atau selesai.`;
+        App.me.loginError = `Sesi ujian CBT dengan PIN ${targetPin} sudah selesai atau ditutup.`;
         SoundFX.wrong();
         render();
         return;
@@ -9556,14 +9305,14 @@
       };
 
       let sentPlayerJoinViaWs = false;
-      if (!alreadyInRoom && foundRoom.phase === 'LOBBY') {
+      if (!alreadyInRoom && (foundRoom.phase === 'LOBBY' || foundRoom.phase === 'QUESTION')) {
         if (!Array.isArray(App.room.players)) App.room.players = [];
         App.room.players.push(fullPlayerObj);
         if (viaFirestore && window.QuranCbtFirebase) {
           try {
             await window.QuranCbtFirebase.playerJoinRoom(targetPin, fullPlayerObj);
           } catch (joinErr) {
-            showToast('Gagal mendaftarkan peserta ke lobi Cloud. Mencoba jalur alternatif...', 'warn');
+            showToast('Gagal mendaftarkan peserta ke ruang Cloud. Mencoba jalur alternatif...', 'warn');
           }
         }
         broadcastEvent('PLAYER_JOIN', {
@@ -9582,11 +9331,11 @@
         App.me.examSessionKey = sessionKey;
         App.me.examGuardArmedAt = Date.now();
         tryEnterAppFullscreen();
-        // Jika baru direset Dosen (answeredCount === 0), pastikan draft lokal bersih (mulai dari 0)
-        if (existingRoomPlayer && (existingRoomPlayer.answeredCount || 0) === 0 && (existingRoomPlayer.violationCount || 0) > 0) {
-          clearStudentExamDraftsForPlayer(studentPlayerId);
-        } else {
-          loadStudentExamDraft(sessionKey);
+        // Selalu muat draf lokal dan gabungkan dengan draf Cloud/server tanpa pernah mereset jawaban
+        loadStudentExamDraft(sessionKey);
+        mergeCloudDraftIntoStudentState(existingRoomPlayer);
+        if (existingRoomPlayer && existingRoomPlayer.submitted) {
+          App.me.submitted = true;
         }
         if (foundRoom.questionStartTime > 0) {
           const elapsed = Math.floor((Date.now() - foundRoom.questionStartTime) / 1000);
@@ -9832,6 +9581,98 @@
       }
     }
 
+    function buildStudentDraftSyncPayload() {
+      const draftAnswers = {};
+      if (App.me.answers && typeof App.me.answers === 'object') {
+        Object.keys(App.me.answers).forEach((k) => {
+          if (!/^\d{1,3}$/.test(String(k))) return;
+          const v = App.me.answers[k];
+          if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 3) {
+            draftAnswers[String(k)] = v;
+          } else if (typeof v === 'string' && v.trim().length > 0) {
+            draftAnswers[String(k)] = v.slice(0, 200);
+          } else if (Array.isArray(v) && v.length > 0) {
+            draftAnswers[String(k)] = v.map(w => String(w || '').trim()).filter(Boolean).slice(0, 12);
+          }
+        });
+      }
+      const draftArrange = {};
+      if (App.me.arrangeDrafts && typeof App.me.arrangeDrafts === 'object') {
+        Object.keys(App.me.arrangeDrafts).forEach((k) => {
+          if (!/^\d{1,3}$/.test(String(k))) return;
+          const arr = App.me.arrangeDrafts[k];
+          if (Array.isArray(arr) && arr.length > 0) {
+            draftArrange[String(k)] = arr.map(w => String(w || '').trim()).filter(Boolean).slice(0, 12);
+          }
+        });
+      }
+      const draftActiveQ = Math.max(0, Math.min(200, Math.floor(Number(App.me.activeQIndex) || 0)));
+      return { draftAnswers, draftArrange, draftActiveQ };
+    }
+
+    function mergeCloudDraftIntoStudentState(cloudPlayer) {
+      if (!cloudPlayer || typeof cloudPlayer !== 'object') return false;
+      let changed = false;
+      if (!App.me.answers || typeof App.me.answers !== 'object') App.me.answers = {};
+      if (!App.me.arrangeDrafts || typeof App.me.arrangeDrafts !== 'object') App.me.arrangeDrafts = {};
+
+      if (cloudPlayer.draftAnswers && typeof cloudPlayer.draftAnswers === 'object') {
+        Object.entries(cloudPlayer.draftAnswers).forEach(([k, val]) => {
+          if (!/^\d{1,3}$/.test(String(k))) return;
+          const hasLocal = Object.prototype.hasOwnProperty.call(App.me.answers, k) &&
+            App.me.answers[k] !== undefined && App.me.answers[k] !== null &&
+            (typeof App.me.answers[k] !== 'string' || App.me.answers[k].trim() !== '') &&
+            (!Array.isArray(App.me.answers[k]) || App.me.answers[k].length > 0);
+          if (!hasLocal) {
+            App.me.answers[k] = val;
+            changed = true;
+          }
+        });
+      }
+      if (cloudPlayer.draftArrange && typeof cloudPlayer.draftArrange === 'object') {
+        Object.entries(cloudPlayer.draftArrange).forEach(([k, arr]) => {
+          if (!/^\d{1,3}$/.test(String(k)) || !Array.isArray(arr) || arr.length === 0) return;
+          if (!Array.isArray(App.me.arrangeDrafts[k]) || App.me.arrangeDrafts[k].length === 0) {
+            App.me.arrangeDrafts[k] = arr;
+            changed = true;
+          }
+        });
+      }
+      if (
+        typeof cloudPlayer.draftActiveQ === 'number' &&
+        Number.isFinite(cloudPlayer.draftActiveQ) &&
+        (App.me.activeQIndex || 0) === 0 &&
+        cloudPlayer.draftActiveQ > 0
+      ) {
+        App.me.activeQIndex = Math.max(0, Math.floor(cloudPlayer.draftActiveQ));
+        changed = true;
+      }
+      if (changed) {
+        saveStudentExamDraft();
+      }
+      return changed;
+    }
+
+    function flushStudentDraftProgressNow() {
+      if (App.role !== 'PLAYER' || App.room.phase !== 'QUESTION' || App.me.submitted) return;
+      saveStudentExamDraft();
+      const pin = App.me.enteredPin || App.room.pin || '';
+      const playerId = App.me.id || '';
+      if (!pin || !playerId) return;
+      const count = getStudentAnsweredCount();
+      const draftState = buildStudentDraftSyncPayload();
+      if (App.me.usingFirestore && window.QuranCbtFirebase) {
+        window.QuranCbtFirebase.playerUpdateProgress(pin, playerId, count, draftState).catch(() => {});
+      } else {
+        broadcastEvent('PLAYER_PROGRESS', {
+          pin,
+          playerId,
+          answeredCount: count,
+          ...draftState
+        });
+      }
+    }
+
     function clearStudentExamDraftsForPlayer(playerId) {
       if (!playerId) return;
       try {
@@ -9861,15 +9702,14 @@
         clearTimeout(pendingBlurViolationTimer);
         pendingBlurViolationTimer = null;
       }
+      saveStudentExamDraft();
+      flushStudentDraftProgressNow();
       persistActiveSessionSnapshot();
     }
 
     window.addEventListener('beforeunload', markPageReloading);
     window.addEventListener('pageshow', () => {
       isPageUnloading = false;
-      if (loadPendingStudentViolation()) {
-        flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
-      }
     });
     window.addEventListener('pagehide', () => {
       if (isPageUnloading) return;
@@ -9883,7 +9723,7 @@
         markPageReloading();
         return;
       }
-      // Blokir & deteksi pintasan keyboard untuk membuka tab baru / pindah tab / jendela baru saat ujian aktif
+      // Deteksi pintasan keyboard untuk membuka tab baru / pindah tab saat ujian aktif
       if (App.role === 'PLAYER' && App.screen === 'PLAYER_QUESTION' && App.room.phase === 'QUESTION' && !App.me.submitted) {
         const mod = e.ctrlKey || e.metaKey;
         const isTabShortcut =
@@ -9897,7 +9737,7 @@
     }, true);
 
     function handleStudentMinimizeViolation(triggerSource = 'visibilitychange') {
-      // Jangan memicu pelanggaran/auto-logout ketika halaman sedang direfresh/reload
+      // Jangan memicu auto-logout ketika halaman sedang direfresh/reload
       if (isPageUnloading) return;
       // Hanya aktif saat mahasiswa sedang mengerjakan ujian CBT (belum submit)
       if (App.role !== 'PLAYER' || App.screen !== 'PLAYER_QUESTION' || App.room.phase !== 'QUESTION') return;
@@ -9911,7 +9751,6 @@
       const playerId = App.me.id || '';
       const nim = normalizeNimClient(App.me.nim || '');
       const studentName = App.me.name || 'Mahasiswa';
-      const className = App.me.className || '';
       const lockedAt = Date.now();
       const reason = triggerSource === 'new-tab'
         ? 'Terdeteksi membuka tab baru atau berpindah tab lain saat ujian berlangsung.'
@@ -9919,56 +9758,16 @@
           ? 'Terdeteksi berpindah tab/jendela lain atau meminimize aplikasi saat ujian berlangsung.'
           : 'Terdeteksi membuka tab lain atau meminimize layar ujian CBT.';
 
-      // 1. Reset total seluruh jawaban soal (memori & draft localStorage)
-      clearStudentExamDraftsForPlayer(playerId);
+      // 1. SIMPAN & SINKRONKAN seluruh jawaban saat ini sebelum logout (TIDAK mereset jawaban)
+      saveStudentExamDraft();
+      flushStudentDraftProgressNow();
       clearPlayerSession();
-      resetStudentExamState();
-
-      // 2. Tandai penguncian lokal & simpan antrean pelanggaran persisten (agar otomatis terkirim ulang saat HP bangun jika jaringan sempat dibekukan OS)
       if (nim) {
-        setLocalStudentLock(nim, true, { reason, lockedAt, pin });
-        savePendingStudentViolation({
-          pin,
-          playerId,
-          nim,
-          name: studentName,
-          className,
-          reason,
-          lockedAt,
-          syncedFirestore: false,
-          syncedServer: false
-        });
+        setLocalStudentLock(nim, false);
+        clearPendingStudentViolation(nim);
       }
 
-      // 3. Kirim sinyal instan tahan-background via sendBeacon + WS + Cloud Firestore (dengan retry otomatis)
-      if (nim && !httpRoomsDisabled) {
-        const beaconPayload = JSON.stringify({
-          pin,
-          playerId,
-          name: studentName,
-          className,
-          reason,
-          lockedAt
-        });
-        let sentBeacon = false;
-        try {
-          if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-            const blob = new Blob([beaconPayload], { type: 'application/json' });
-            sentBeacon = navigator.sendBeacon(`/api/students/${encodeURIComponent(nim)}/lock`, blob);
-          }
-        } catch (err) {}
-        if (!sentBeacon) {
-          try {
-            fetch(`/api/students/${encodeURIComponent(nim)}/lock`, {
-              method: 'POST',
-              keepalive: true,
-              headers: { 'Content-Type': 'application/json' },
-              body: beaconPayload
-            }).catch(() => {});
-          } catch (err) {}
-        }
-      }
-
+      // 2. Kirim pemberitahuan non-pemblokir ke Host (tanpa mengunci akun & tanpa mereset jawaban)
       broadcastEvent('PLAYER_VIOLATION', {
         pin,
         playerId,
@@ -9978,10 +9777,7 @@
         lockedAt
       });
 
-      // Jalankan flush Cloud Firestore & Express secara paralel sebelum memutus listener lokal
-      flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
-
-      // 4. Logout otomatis & kembalikan ke halaman login dengan pemberitahuan akun terkunci
+      // 3. Logout ke halaman login dengan pemberitahuan bisa langsung masuk & melanjutkan
       clearTimers();
       stopStudentRoomFallbackPoll();
       stopConfetti();
@@ -10006,13 +9802,12 @@
       App.room.phase = 'LOBBY';
       App.room.players = [];
 
-      SoundFX.wrong();
+      SoundFX.click();
       render();
-      showToast('⚠️ Terdeteksi membuka tab lain / meminimize layar! Anda otomatis logout, seluruh jawaban direset, dan akun terkunci hingga direset Dosen.', 'error');
+      showToast('⚠️ Anda keluar dari layar ujian / terlogout. Jawaban Anda tetap tersimpan—silakan login kembali untuk melanjutkan.', 'warn');
     }
 
-    // Listener anti-buka-tab-lain / pindah tab / minimize / keluar aplikasi selama ujian CBT berlangsung
-    // (Refresh halaman diabaikan melalui flag isPageUnloading + jeda 80ms agar klik tombol Reload tidak salah deteksi)
+    // Listener deteksi pindah tab / minimize / keluar aplikasi selama ujian CBT berlangsung
     document.addEventListener('visibilitychange', () => {
       if (pendingVisibilityViolationTimer) {
         clearTimeout(pendingVisibilityViolationTimer);
@@ -10020,10 +9815,6 @@
       }
       if (document.visibilityState === 'visible') {
         isPageUnloading = false;
-        // Saat mahasiswa kembali membuka aplikasi/browser (terutama di HP), pastikan pelanggaran yang tertunda langsung terkirim ke dashboard Dosen
-        if (loadPendingStudentViolation()) {
-          flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
-        }
         return;
       }
       if (isPageUnloading) return;
@@ -10043,14 +9834,11 @@
         clearTimeout(pendingBlurViolationTimer);
         pendingBlurViolationTimer = null;
       }
-      if (loadPendingStudentViolation()) {
-        flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
-      }
     });
 
     window.addEventListener('online', () => {
-      if (loadPendingStudentViolation()) {
-        flushPendingStudentViolation({ waitForFirebase: true }).catch(() => {});
+      if (App.role === 'PLAYER' && App.screen === 'PLAYER_QUESTION' && App.room.phase === 'QUESTION' && !App.me.submitted) {
+        flushStudentDraftProgressNow();
       }
     });
 
@@ -10076,18 +9864,8 @@
       }
       App.me.progressSyncTimer = setTimeout(() => {
         App.me.progressSyncTimer = null;
-        if (App.role !== 'PLAYER' || App.room.phase !== 'QUESTION' || App.me.submitted) return;
-        const count = getStudentAnsweredCount();
-        if (App.me.usingFirestore && window.QuranCbtFirebase) {
-          window.QuranCbtFirebase.playerUpdateProgress(App.me.enteredPin, App.me.id, count).catch(() => {});
-        } else {
-          broadcastEvent('PLAYER_PROGRESS', {
-            pin: App.me.enteredPin,
-            playerId: App.me.id,
-            answeredCount: count
-          });
-        }
-      }, 1800);
+        flushStudentDraftProgressNow();
+      }, 1500);
     }
 
     function playerOpenNavPopup(filterMode) {
@@ -10423,6 +10201,11 @@
           App.me.isLockingOut = false;
           tryEnterAppFullscreen();
           loadStudentExamDraft(sessionKey);
+          const myCloudMe = Array.isArray(App.room.players) ? App.room.players.find(p => p.id === App.me.id) : null;
+          mergeCloudDraftIntoStudentState(myCloudMe);
+          if (myCloudMe && myCloudMe.submitted) {
+            App.me.submitted = true;
+          }
           SoundFX.start();
           App.screen = 'PLAYER_QUESTION';
           startStudentLocalTimer();
@@ -10547,94 +10330,29 @@
     }
 
     function renderHostGlobalViolationAlertHTML() {
-      if (App.role !== 'HOST') return '';
-      const lockedList = getMergedLockedAccounts();
-      if (lockedList.length === 0) return '';
-      const latest = lockedList[0];
-      return `
-        <div class="rounded-2xl bg-white border border-slate-200 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span class="w-8 h-8 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center text-sm shrink-0">🔒</span>
-            <p class="text-xs sm:text-sm font-semibold text-slate-800 truncate">
-              <strong class="text-slate-900 tabular-nums">${lockedList.length} akun terkunci</strong> — ${escapeHtml(latest.name)}${latest.nim ? ` (${escapeHtml(latest.nim)})` : ''}${lockedList.length > 1 ? ` +${lockedList.length - 1} lainnya` : ''}
-            </p>
-          </div>
-          <div class="flex items-center gap-2 shrink-0">
-            <button type="button" onclick="hostOpenBlockedAccounts()"
-              class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition whitespace-nowrap">
-              Lihat Daftar
-            </button>
-            <button type="button" onclick="hostUnlockAllLockedStudents()"
-              class="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition whitespace-nowrap">
-              🔓 Reset Semua
-            </button>
-          </div>
-        </div>
-      `;
+      return '';
     }
 
     function renderHostLockedAlertBannerHTML() {
-      const lockedList = getMergedLockedAccounts();
-      if (lockedList.length === 0) return '';
-      return `
-        <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 shadow-xs">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <p class="text-xs sm:text-sm font-bold text-slate-900">
-              🔒 ${lockedList.length} Mahasiswa Terkunci (Keluar / Pindah Tab)
-            </p>
-            <div class="flex items-center gap-2 shrink-0">
-              <button type="button" onclick="hostOpenBlockedAccounts()"
-                class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition whitespace-nowrap">
-                Menu Akun Terblokir
-              </button>
-              ${lockedList.length > 1 ? `
-                <button type="button" onclick="hostUnlockAllLockedStudents()"
-                  class="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold transition shrink-0">
-                  🔓 Reset Semua (${lockedList.length})
-                </button>
-              ` : ''}
-            </div>
-          </div>
-          <div class="flex flex-wrap gap-2">
-            ${lockedList.map(item => `
-              <div class="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                <div class="min-w-0">
-                  <span class="font-bold text-slate-900">${escapeHtml(item.name)}${item.nim ? ` <span class="font-mono text-slate-600">(${escapeHtml(item.nim)})</span>` : ''}</span>
-                  <span class="block text-[10px] text-slate-500 font-semibold">${formatViolationTimeLabel(item.lockedAt)}${item.sessionLabel ? ` · ${escapeHtml(item.sessionLabel)}` : ''}</span>
-                </div>
-                <button type="button" onclick="hostUnlockStudentAccount('${escapeHtml(item.nim || '')}', '${escapeHtml(item.playerId || '')}', '${escapeHtml(item.lockedPin || '')}')"
-                  class="px-2.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-bold text-[11px] transition shrink-0">
-                  🔓 Reset
-                </button>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      `;
+      return '';
     }
 
     function updateHostMonitorUI() {
       const total = App.room.players.length;
       const submittedCount = App.room.players.filter(p => p.submitted).length;
-      const lockedCount = App.room.players.filter(p => p.locked && !p.submitted).length;
-      const workingCount = Math.max(0, total - submittedCount - lockedCount);
+      const workingCount = Math.max(0, total - submittedCount);
 
       const elTotal = document.getElementById('host-stat-total');
       const elWorking = document.getElementById('host-stat-working');
       const elSubmitted = document.getElementById('host-stat-submitted');
-      const elLocked = document.getElementById('host-stat-locked');
       const bannerEl = document.getElementById('host-locked-banner');
       const listEl = document.getElementById('host-monitor-list');
 
       if (elTotal) elTotal.textContent = String(total);
       if (elWorking) elWorking.textContent = String(workingCount);
       if (elSubmitted) elSubmitted.textContent = String(submittedCount);
-      if (elLocked) elLocked.textContent = String(lockedCount);
-      if (bannerEl) {
-        const nextBannerHtml = renderHostLockedAlertBannerHTML();
-        if (bannerEl.innerHTML !== nextBannerHtml) {
-          bannerEl.innerHTML = nextBannerHtml;
-        }
+      if (bannerEl && bannerEl.innerHTML !== '') {
+        bannerEl.innerHTML = '';
       }
       if (listEl) {
         const nextListHtml = renderHostMonitorRowsHTML();
@@ -11080,9 +10798,6 @@
                   <button type="button" onclick="hostOpenNewSessionModal()" class="px-4 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs sm:text-sm font-extrabold transition">
                     ➕ Tambah Sesi Baru
                   </button>
-                  <button type="button" onclick="hostOpenBlockedAccounts()" class="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs sm:text-sm font-extrabold transition">
-                    🔒 Akun Terblokir (${getMergedLockedAccounts().length})
-                  </button>
                   <button onclick="hostStartGame()" class="btn-3d px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-black shadow-[0_4px_0_#115e59]">
                     🔄 Ulangi Sesi CBT
                   </button>
@@ -11110,8 +10825,6 @@
               </div>
             </div>
           </div>
-
-          ${isHostView ? `<div id="host-global-violation-banner">${renderHostGlobalViolationAlertHTML()}</div>` : ''}
 
           ${!isHostView ? `
             <!-- Kartu Ringkasan Nilai Pribadi Mahasiswa -->
@@ -11559,7 +11272,8 @@
           root.innerHTML = renderHostStudents();
           break;
         case 'HOST_BLOCKED':
-          root.innerHTML = renderHostBlockedAccounts();
+          App.screen = App.room.phase === 'QUESTION' ? 'HOST_QUESTION' : App.room.phase === 'FINAL' ? 'HOST_FINAL' : 'HOST_LOBBY';
+          root.innerHTML = App.screen === 'HOST_QUESTION' ? renderHostQuestion() : App.screen === 'HOST_FINAL' ? renderFinalPodiumAndAllHTML(true) : renderHostLobby();
           break;
         case 'HOST_RESULTS':
           root.innerHTML = renderHostResults();
@@ -12125,16 +11839,16 @@
               <!-- Form Login Mahasiswa Menggunakan NIM Terdaftar -->
               <div class="space-y-4">
                 ${App.me.lockNotice ? `
-                  <div class="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 space-y-1.5 animate-pop">
-                    <div class="flex items-center gap-2 font-black text-xs sm:text-sm text-rose-800">
-                      <span>🔒</span>
-                      <span>Akun Terkunci — Terdeteksi Keluar / Minimize</span>
+                  <div class="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 space-y-1.5 animate-pop">
+                    <div class="flex items-center gap-2 font-black text-xs sm:text-sm text-amber-900">
+                      <span>⏸️</span>
+                      <span>Sesi Ujian Terlogout Sementara</span>
                     </div>
-                    <p class="text-xs leading-relaxed text-rose-800">
-                      ${App.me.lockNotice.name ? `<strong>${escapeHtml(App.me.lockNotice.name)}</strong>${App.me.lockNotice.nim ? ` (NIM <strong class="font-mono">${escapeHtml(App.me.lockNotice.nim)}</strong>)` : ''} ` : ''}otomatis logout karena terdeteksi minimize atau meninggalkan layar ujian. <strong>Seluruh soal yang telah diisi sudah direset kembali ke 0.</strong>
+                    <p class="text-xs leading-relaxed text-amber-900">
+                      ${App.me.lockNotice.name ? `<strong>${escapeHtml(App.me.lockNotice.name)}</strong>${App.me.lockNotice.nim ? ` (NIM <strong class="font-mono">${escapeHtml(App.me.lockNotice.nim)}</strong>)` : ''} ` : ''}sempat terlogout karena keluar dari layar ujian atau gangguan koneksi. <strong>Seluruh jawaban yang sudah diisi tetap tersimpan.</strong>
                     </p>
-                    <p class="text-[11px] font-bold text-rose-700 pt-1 border-t border-rose-200">
-                      Silakan hubungi Dosen/Pengawas untuk mereset akun Anda terlebih dahulu agar dapat login kembali.
+                    <p class="text-[11px] font-bold text-amber-800 pt-1 border-t border-amber-200">
+                      Tanpa perlu reset akun, silakan langsung login kembali menggunakan NIM dan PIN Ujian Anda untuk melanjutkan mengerjakan dari jawaban terakhir.
                     </p>
                   </div>
                 ` : ''}
@@ -12540,11 +12254,6 @@
             </div>
           </div>
 
-          <!-- Notifikasi Real-Time Pelanggaran Minimize (jika ada akun terblokir) -->
-          <div id="host-global-violation-banner">
-            ${renderHostGlobalViolationAlertHTML()}
-          </div>
-
           <!-- Status Cloud Firebase Bank Soal -->
           ${renderFirebaseSyncCard()}
 
@@ -12601,7 +12310,7 @@
                 `;
               })()}
 
-              <!-- Tombol Kelola Bank Soal, Buat Soal AI, Data Mahasiswa, Riwayat Nilai & Menu Akun Terblokir -->
+              <!-- Tombol Kelola Bank Soal, Buat Soal AI, Data Mahasiswa & Riwayat Nilai -->
               <div class="space-y-2">
                 <button onclick="hostOpenExamResults()" class="w-full py-3 px-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 font-extrabold text-xs sm:text-sm transition flex items-center justify-between gap-2">
                   <span>📊 Riwayat Nilai Ujian (Database)</span>
@@ -12610,10 +12319,6 @@
                 <button onclick="hostOpenStudents()" class="w-full py-3 px-4 rounded-2xl bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-900 font-extrabold text-xs sm:text-sm transition flex items-center justify-between gap-2">
                   <span>👥 Data Mahasiswa (NIM &amp; Excel)</span>
                   <span class="px-2 py-0.5 rounded-lg bg-teal-700 text-white text-[11px] font-black tabular-nums">${App.students.list.length}</span>
-                </button>
-                <button onclick="hostOpenBlockedAccounts()" class="w-full py-3 px-4 rounded-2xl ${getMergedLockedAccounts().length > 0 ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-900' : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'} border font-extrabold text-xs sm:text-sm transition flex items-center justify-between gap-2">
-                  <span>🔒 Menu Akun Terblokir (Minimize)</span>
-                  <span class="px-2 py-0.5 rounded-lg ${getMergedLockedAccounts().length > 0 ? 'bg-rose-600 text-white' : 'bg-slate-600 text-white'} text-[11px] font-black tabular-nums">${getMergedLockedAccounts().length}</span>
                 </button>
                 <button onclick="hostOpenEditor(false)" class="w-full py-3 px-4 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-extrabold text-xs sm:text-sm transition flex items-center justify-between gap-2">
                   <span>✏️ Kelola Bank Soal Manual</span>
@@ -12720,29 +12425,6 @@
                   </div>
                 ` : ''}
 
-                ${(() => {
-                  const lockedCount = getMergedLockedAccounts().length;
-                  if (lockedCount === 0) return '';
-                  return `
-                    <div class="mb-4 p-4 rounded-2xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div class="space-y-0.5">
-                        <p class="text-xs sm:text-sm font-black text-rose-900">🔒 Ada ${lockedCount} Akun Mahasiswa Terblokir (Minimize)</p>
-                        <p class="text-[11px] sm:text-xs text-rose-800">
-                          Mahasiswa yang terblokir akibat pelanggaran minimize tidak dapat login sebelum akunnya dibuka oleh Dosen.
-                        </p>
-                      </div>
-                      <div class="flex items-center gap-2 shrink-0">
-                        <button type="button" onclick="hostUnlockAllLockedStudents()" class="px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold transition">
-                          🔓 Buka Semua
-                        </button>
-                        <button type="button" onclick="hostOpenBlockedAccounts()" class="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-100 border border-rose-300 text-rose-800 text-xs font-extrabold transition">
-                          Menu Akun Terblokir →
-                        </button>
-                      </div>
-                    </div>
-                  `;
-                })()}
-
                 ${pack.questions.length === 0 ? `
                   <div class="mb-4 p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div class="space-y-0.5">
@@ -12817,29 +12499,15 @@
       }
 
       return list.map((s, idx) => `
-        <tr class="${s.locked ? 'bg-rose-50/60 hover:bg-rose-50' : 'hover:bg-slate-50/80'} transition">
+        <tr class="hover:bg-slate-50/80 transition">
           <td class="py-3 px-3 text-xs font-bold text-slate-400 tabular-nums">${idx + 1}</td>
           <td class="py-3 px-3 font-mono font-bold text-xs sm:text-sm text-teal-800 whitespace-nowrap tabular-nums">${escapeHtml(s.nim)}</td>
           <td class="py-3 px-3 font-bold text-xs sm:text-sm text-slate-900">${escapeHtml(s.name)}</td>
           <td class="py-3 px-3 text-xs sm:text-sm text-slate-600">${s.className ? escapeHtml(s.className) : '<span class="text-slate-300">—</span>'}</td>
           <td class="py-3 px-3 whitespace-nowrap">
-            ${s.locked
-              ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 border border-rose-300 text-rose-800 text-[11px] font-extrabold" title="${escapeHtml(s.lockReason || 'Terkunci karena minimize')}">🔒 Terkunci${s.violationCount ? ` (${s.violationCount}x)` : ''}</span>`
-              : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">✓ Aktif${s.violationCount ? ` · ${s.violationCount}x pelanggaran` : ''}</span>`}
+            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">✓ Aktif</span>
           </td>
           <td class="py-3 px-3 text-right whitespace-nowrap space-x-1.5">
-            ${s.locked ? `
-              <button type="button" onclick="hostUnlockStudentAccount('${escapeHtml(s.nim)}')"
-                class="px-2.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold transition shadow-xs">
-                🔓 Reset Akun
-              </button>
-            ` : (s.violationCount > 0 ? `
-              <button type="button" onclick="hostClearStudentViolationHistory('${escapeHtml(s.nim)}')"
-                class="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold transition"
-                title="Hapus riwayat pelanggaran minimize / buka tab lain">
-                Hapus Riwayat
-              </button>
-            ` : '')}
             <button type="button" onclick="hostEditStudent('${escapeHtml(s.nim)}')"
               class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-teal-700 hover:text-white text-slate-700 text-xs font-bold transition">
               Edit
@@ -12950,10 +12618,6 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button type="button" onclick="hostOpenBlockedAccounts()"
-                class="min-h-[42px] px-4 py-2 rounded-xl ${getMergedLockedAccounts().length > 0 ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-800' : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'} border text-xs sm:text-sm font-extrabold transition whitespace-nowrap">
-                🔒 Akun Terblokir (${getMergedLockedAccounts().length})
-              </button>
               <button type="button" onclick="hostDownloadStudentTemplate()"
                 class="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs sm:text-sm font-bold transition whitespace-nowrap">
                 Download Template Excel (.xlsx)
@@ -12963,10 +12627,6 @@
                 Selesai &amp; Kembali
               </button>
             </div>
-          </div>
-
-          <div id="host-global-violation-banner">
-            ${renderHostGlobalViolationAlertHTML()}
           </div>
 
           <!-- Status Sinkronisasi Database Firebase -->
@@ -13070,41 +12730,12 @@
 
           <!-- Tabel Daftar Mahasiswa Terdaftar -->
           <div class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
-            ${(() => {
-              const lockedCount = App.students.list.filter(s => s.locked).length;
-              if (lockedCount === 0) return '';
-              return `
-                <div class="p-4 rounded-2xl bg-rose-50 border border-rose-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div class="space-y-0.5">
-                    <p class="text-xs sm:text-sm font-black text-rose-900">🔒 ${lockedCount} Akun Mahasiswa Sedang Terkunci (Pelanggaran Minimize)</p>
-                    <p class="text-xs text-rose-800">Klik tombol <strong>Reset Akun</strong> pada baris mahasiswa terkait agar mahasiswa dapat login kembali ke ujian CBT.</p>
-                  </div>
-                  <button type="button" onclick="hostUnlockAllLockedStudents()"
-                    class="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold transition shrink-0">
-                    🔓 Reset Semua Akun Terkunci
-                  </button>
-                </div>
-              `;
-            })()}
-
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="space-y-2">
-                <div>
-                  <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Daftar Mahasiswa Terdaftar</h3>
-                  <p id="students-filtered-count" class="text-xs text-slate-500 tabular-nums">
-                    ${filtered.length} dari ${App.students.list.length} mahasiswa
-                  </p>
-                </div>
-                <div class="flex flex-wrap gap-1.5">
-                  <button type="button" onclick="hostSetStudentFilterMode('all')"
-                    class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${(App.students.filterMode || 'all') === 'all' ? 'bg-slate-900 border-slate-900 text-white' : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'}">
-                    Semua (${App.students.list.length})
-                  </button>
-                  <button type="button" onclick="hostSetStudentFilterMode('locked')"
-                    class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${App.students.filterMode === 'locked' ? 'bg-rose-600 border-rose-600 text-white' : 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100'}">
-                    🔒 Terblokir (${App.students.list.filter(s => s.locked).length})
-                  </button>
-                </div>
+              <div>
+                <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Daftar Mahasiswa Terdaftar</h3>
+                <p id="students-filtered-count" class="text-xs text-slate-500 tabular-nums">
+                  ${filtered.length} dari ${App.students.list.length} mahasiswa
+                </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <input type="text" value="${escapeHtml(App.students.search)}" oninput="hostFilterStudents(this.value)"
@@ -13203,9 +12834,7 @@
                 ` : ''}
                 ${e.submitted
                   ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">Selesai</span>'
-                  : e.locked
-                    ? '<span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold">Terkunci</span>'
-                    : '<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold">Belum Kumpul</span>'}
+                  : '<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold">Belum Kumpul</span>'}
               </div>
             </td>
           </tr>
@@ -13471,7 +13100,7 @@
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h3 class="text-base sm:text-lg font-extrabold text-slate-900">Daftar Akun Mahasiswa Terblokir</h3>
-                <p class="text-xs text-slate-500">Setelah dibuka, mahasiswa dapat login ulang menggunakan NIM dengan seluruh jawaban mulai dari 0.</p>
+                <p class="text-xs text-slate-500">Mahasiswa yang sempat terlogout atau dibuka blokirnya dapat langsung login ulang dengan NIM dan melanjutkan dari jawaban terakhir.</p>
               </div>
               <form onsubmit="hostManualUnlockByNim(event)" class="flex items-center gap-2 shrink-0">
                 <input id="host-manual-unlock-nim" type="text" placeholder="Reset cepat via NIM..." maxlength="32"
@@ -13701,9 +13330,6 @@
           </div>
 
           <!-- Status Cloud Firebase Bank Soal -->
-          <div id="host-global-violation-banner">
-            ${renderHostGlobalViolationAlertHTML()}
-          </div>
           ${renderFirebaseSyncCard()}
 
           <!-- Filter Jenis Soal -->
@@ -13832,7 +13458,6 @@
       const totalQ = Math.max(1, App.room.questions.length);
       const list = [...App.room.players].sort((a, b) => {
         // Prioritaskan mahasiswa terkunci di bagian atas agar langsung terlihat Dosen
-        if (Boolean(b.locked) !== Boolean(a.locked)) return Number(Boolean(b.locked)) - Number(Boolean(a.locked));
         if (Boolean(b.submitted) !== Boolean(a.submitted)) return Number(Boolean(b.submitted)) - Number(Boolean(a.submitted));
         if ((b.answeredCount || 0) !== (a.answeredCount || 0)) return (b.answeredCount || 0) - (a.answeredCount || 0);
         return String(a.name || '').localeCompare(String(b.name || ''));
@@ -13851,10 +13476,9 @@
         const answered = Math.min(totalQ, Math.max(0, Number(p.answeredCount) || 0));
         const pct = Math.round((answered / totalQ) * 100);
         const nilai = getPlayerDisplayScore(p, App.room);
-        const isLocked = Boolean(p.locked && !p.submitted);
 
         return `
-          <tr class="${isLocked ? 'bg-rose-50/75 hover:bg-rose-50' : 'hover:bg-slate-50/80'} transition">
+          <tr class="hover:bg-slate-50/80 transition">
             <td class="py-3 px-3">
               <div class="flex items-center gap-2.5 min-w-0">
                 <span class="w-9 h-9 rounded-xl bg-gradient-to-br ${p.avatar.bg} flex items-center justify-center text-lg shrink-0">${p.avatar.emoji}</span>
@@ -13870,35 +13494,27 @@
                 <span class="text-slate-500">${pct}%</span>
               </div>
               <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                <div class="h-full rounded-full transition-all duration-300 ${isLocked ? 'bg-rose-500' : p.submitted ? 'bg-emerald-600' : 'bg-teal-600'}" style="width: ${pct}%"></div>
+                <div class="h-full rounded-full transition-all duration-300 ${p.submitted ? 'bg-emerald-600' : 'bg-teal-600'}" style="width: ${pct}%"></div>
               </div>
-              ${isLocked ? '<p class="text-[10px] font-bold text-rose-700 mt-1">Jawaban otomatis direset ke 0 (logout)</p>' : ''}
             </td>
             <td class="py-3 px-3 text-center whitespace-nowrap">
-              ${isLocked
-                ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 border border-rose-300 text-rose-800 text-xs font-extrabold" title="${escapeHtml(p.lockReason || 'Terdeteksi membuka tab lain / minimize')}">🔒 Terkunci${p.violationCount ? ` (${p.violationCount}x)` : ''}</span>`
-                : p.submitted
-                  ? '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold">✓ Selesai</span>'
-                  : '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold"><span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>Mengerjakan</span>'}
+              ${p.submitted
+                ? '<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold">✓ Selesai</span>'
+                : '<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold"><span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>Mengerjakan</span>'}
             </td>
             <td class="py-3 px-3 text-right tabular-nums whitespace-nowrap">
-              ${isLocked
-                ? `<button type="button" onclick="hostUnlockStudentAccount('${escapeHtml(p.nim || '')}', '${escapeHtml(p.id)}')"
-                    class="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-extrabold transition shadow-xs">
-                    🔓 Reset Akun
-                  </button>`
-                : p.submitted
-                  ? `<div class="inline-flex items-center justify-end gap-1.5">
-                      ${getIsianResponseCount(p) > 0 || scoring.isianCount > 0 ? `
-                        <button type="button" onclick="hostOpenIsianReview('live', '${escapeHtml(p.id)}')"
-                          class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition ${getIsianOverrideCount(p) > 0 ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300' : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'}"
-                          title="Koreksi manual jawaban isian">
-                          ✏️ Koreksi${getIsianOverrideCount(p) > 0 ? ` (${getIsianOverrideCount(p)})` : ''}
-                        </button>
-                      ` : ''}
-                      <span class="inline-block min-w-[44px] text-center px-2.5 py-1 rounded-lg font-black text-xs ${getScoreBadgeClasses(nilai, scoring.maxScore)}">${formatScoreNum(nilai)}</span>
-                    </div>`
-                  : '<span class="text-xs font-bold text-slate-400">—</span>'}
+              ${p.submitted
+                ? `<div class="inline-flex items-center justify-end gap-1.5">
+                    ${getIsianResponseCount(p) > 0 || scoring.isianCount > 0 ? `
+                      <button type="button" onclick="hostOpenIsianReview('live', '${escapeHtml(p.id)}')"
+                        class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition ${getIsianOverrideCount(p) > 0 ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300' : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'}"
+                        title="Koreksi manual jawaban isian">
+                        ✏️ Koreksi${getIsianOverrideCount(p) > 0 ? ` (${getIsianOverrideCount(p)})` : ''}
+                      </button>
+                    ` : ''}
+                    <span class="inline-block min-w-[44px] text-center px-2.5 py-1 rounded-lg font-black text-xs ${getScoreBadgeClasses(nilai, scoring.maxScore)}">${formatScoreNum(nilai)}</span>
+                  </div>`
+                : '<span class="text-xs font-bold text-slate-400">—</span>'}
             </td>
           </tr>
         `;
@@ -13912,8 +13528,7 @@
       const scoring = getRoomScoringConfig(App.room);
       const totalPlayers = App.room.players.length;
       const submittedCount = App.room.players.filter(p => p.submitted).length;
-      const lockedCount = App.room.players.filter(p => p.locked && !p.submitted).length;
-      const workingCount = Math.max(0, totalPlayers - submittedCount - lockedCount);
+      const workingCount = Math.max(0, totalPlayers - submittedCount);
       const totalQ = App.room.questions.length;
       const pctTime = Math.max(0, Math.min(100, (App.room.timeLeft / Math.max(1, App.room.timePerQuestion)) * 100));
 
@@ -13930,8 +13545,8 @@
                     <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                     ${escapeHtml(activeSess ? activeSess.label.toUpperCase() : 'SESI 1')} · UJIAN BERLANGSUNG
                   </span>
-                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
-                    🛡️ Anti-Tab Lain &amp; Minimize Aktif
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-extrabold">
+                    ✓ Lanjut Otomatis Tanpa Reset
                   </span>
                   <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-800 text-[11px] font-extrabold tabular-nums">
                     ⚖️ Obj ×${formatScoreNum(scoring.objPoints)} · Isian ×${formatScoreNum(scoring.isianPoints)} (Maks ${formatScoreNum(scoring.maxScore)})
@@ -13940,7 +13555,7 @@
                 </div>
                 <h2 class="text-xl sm:text-2xl font-black text-slate-900">${escapeHtml(packTitle)}</h2>
                 <p class="text-xs sm:text-sm text-slate-500">
-                  Seluruh <strong>${totalQ} soal</strong> telah terbuka di perangkat mahasiswa. Jika mahasiswa membuka tab lain atau meminimize layar, akun otomatis terkunci dan jawaban direset hingga Anda menekan <strong>Reset Akun</strong>.
+                  Seluruh <strong>${totalQ} soal</strong> telah terbuka di perangkat mahasiswa. Jika sempat terlogout karena sinyal atau keluar layar, mahasiswa dapat langsung login kembali dengan NIM dan melanjutkan dari jawaban terakhir.
                 </p>
               </div>
 
@@ -13951,10 +13566,6 @@
                     ${formatDurationMMSS(App.room.timeLeft)}
                   </p>
                 </div>
-                <button type="button" onclick="hostOpenBlockedAccounts()"
-                  class="min-h-[44px] px-4 py-2.5 rounded-2xl ${getMergedLockedAccounts().length > 0 ? 'bg-rose-600 hover:bg-rose-700 text-white' : 'bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800'} text-xs sm:text-sm font-extrabold transition whitespace-nowrap">
-                  🔒 Akun Terblokir (${getMergedLockedAccounts().length})
-                </button>
                 <button onclick="confirmHostFinishCbtExam()" class="btn-3d px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-extrabold shadow-[0_4px_0_#020617] whitespace-nowrap">
                   Akhiri Ujian &amp; Rekap
                 </button>
@@ -13966,8 +13577,8 @@
               <div id="live-timer-bar" class="h-full bg-gradient-to-r from-teal-600 via-emerald-500 to-amber-500 transition-all duration-1000 ease-linear" style="width: ${pctTime}%"></div>
             </div>
 
-            <!-- KPI Ringkas Proctoring -->
-            <div class="grid grid-cols-2 sm:grid-cols-5 gap-4 pt-3 border-t border-slate-200/80 tabular-nums">
+            <!-- KPI Ringkas Pemantauan -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-3 border-t border-slate-200/80 tabular-nums">
               <div>
                 <p class="text-xs font-semibold text-slate-500">Total Mahasiswa</p>
                 <p id="host-stat-total" class="text-2xl font-black text-slate-900 mt-0.5">${totalPlayers}</p>
@@ -13975,10 +13586,6 @@
               <div>
                 <p class="text-xs font-semibold text-slate-500">Sedang Mengerjakan</p>
                 <p id="host-stat-working" class="text-2xl font-black text-amber-600 mt-0.5">${workingCount}</p>
-              </div>
-              <div>
-                <p class="text-xs font-semibold text-slate-500">Akun Terkunci</p>
-                <p id="host-stat-locked" class="text-2xl font-black text-rose-600 mt-0.5">${lockedCount}</p>
               </div>
               <div>
                 <p class="text-xs font-semibold text-slate-500">Sudah Mengumpulkan</p>
@@ -13989,11 +13596,6 @@
                 <p class="text-2xl font-black text-teal-800 mt-0.5">${totalQ}</p>
               </div>
             </div>
-          </div>
-
-          <!-- Notifikasi Real-Time Mahasiswa Terkunci -->
-          <div id="host-locked-banner">
-            ${renderHostLockedAlertBannerHTML()}
           </div>
 
           <!-- Tabel Pemantauan Progres Mahasiswa Live -->
@@ -14747,8 +14349,8 @@
             </div>
           </div>
 
-          <p class="text-[11px] sm:text-xs text-amber-900 bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-1.5 leading-snug">
-            <strong>Pengawasan aktif:</strong> Jangan minimize atau pindah tab, akun akan otomatis logout dan jawaban direset.
+          <p class="text-[11px] sm:text-xs text-teal-900 bg-teal-50 border border-teal-200/80 rounded-xl px-3 py-1.5 leading-snug">
+            <strong>Mode CBT Fokus:</strong> Kerjakan soal dengan tenang. Jika sempat terlogout atau keluar layar, login kembali dengan NIM &amp; PIN untuk langsung melanjutkan dari jawaban terakhir.
           </p>
 
           <!-- Workspace CBT: HP 1 Kolom Bersih (+ Popup Navigasi dari Atas), Desktop 2 Kolom -->
@@ -15418,21 +15020,9 @@
         ? savedPlayer.roomSnapshot
         : null;
 
-      // 1. Cek tanda kunci lokal dulu (jika memang pernah terkunci karena minimize)
-      const localLock = getLocalStudentLock(cleanNim);
-      if (localLock && localLock.locked) {
-        clearPlayerSession();
-        App.me.lockNotice = {
-          nim: cleanNim,
-          name: savedPlayer.name || cleanNim,
-          reason: localLock.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-          lockedAt: localLock.lockedAt || Date.now()
-        };
-        App.screen = 'LANDING';
-        App.landingTab = 'student';
-        render();
-        return true;
-      }
+      // 1. Bersihkan tanda kunci lokal lama agar mahasiswa bisa langsung melanjutkan ujian
+      setLocalStudentLock(cleanNim, false);
+      clearPendingStudentViolation(cleanNim);
 
       // 1B. Jika mahasiswa baru selesai login NIM dan sedang berada di halaman input PIN Ujian (wajib)
       if (savedPlayer.screen === 'PLAYER_PIN' || !targetPin) {
@@ -15455,26 +15045,14 @@
         App.screen = 'PLAYER_PIN';
         render();
 
-        // Verifikasi status kunci NIM di latar belakang
+        // Sinkronkan identitas mahasiswa di latar belakang tanpa memblokir
         (async () => {
           try {
             await waitForFirebaseBridge(6000);
             if (App.role !== 'PLAYER' || App.screen !== 'PLAYER_PIN' || App.me.nim !== cleanNim) return;
             const studentRecord = await lookupRegisteredStudentByNim(cleanNim).catch(() => null);
             if (App.role !== 'PLAYER' || App.screen !== 'PLAYER_PIN' || App.me.nim !== cleanNim) return;
-            if (studentRecord && studentRecord.locked === true) {
-              clearPlayerSession();
-              App.role = null;
-              App.screen = 'LANDING';
-              App.landingTab = 'student';
-              App.me.lockNotice = {
-                nim: studentRecord.nim,
-                name: studentRecord.name,
-                reason: studentRecord.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-                lockedAt: studentRecord.lockedAt || Date.now()
-              };
-              render();
-            } else if (studentRecord && studentRecord.name) {
+            if (studentRecord && studentRecord.name) {
               App.me.name = studentRecord.name;
               App.me.className = studentRecord.className || App.me.className;
               savePlayerSession();
@@ -15547,25 +15125,9 @@
           const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(6000);
           if (App.role !== 'PLAYER' || App.me.enteredPin !== targetPin) return;
 
-          // Verifikasi status kunci NIM di database (hanya logout jika secara eksplisit terkunci)
+          // Sinkronkan identitas mahasiswa di latar belakang (tanpa memblokir/logout otomatis)
           const studentRecord = await lookupRegisteredStudentByNim(cleanNim).catch(() => null);
           if (App.role !== 'PLAYER' || App.me.enteredPin !== targetPin) return;
-          if (studentRecord && studentRecord.locked === true) {
-            clearPlayerSession();
-            clearTimers();
-            stopStudentRoomFallbackPoll();
-            App.role = null;
-            App.screen = 'LANDING';
-            App.landingTab = 'student';
-            App.me.lockNotice = {
-              nim: studentRecord.nim,
-              name: studentRecord.name,
-              reason: studentRecord.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-              lockedAt: studentRecord.lockedAt || Date.now()
-            };
-            render();
-            return;
-          }
           if (studentRecord && studentRecord.name) {
             App.me.name = studentRecord.name;
             App.me.className = studentRecord.className || App.me.className;
@@ -15607,23 +15169,6 @@
               ? foundRoom.players.find(p => p.id === studentPlayerId)
               : null;
 
-            if (existingRoomPlayer && existingRoomPlayer.locked) {
-              clearPlayerSession();
-              clearTimers();
-              stopStudentRoomFallbackPoll();
-              App.role = null;
-              App.screen = 'LANDING';
-              App.landingTab = 'student';
-              App.me.lockNotice = {
-                nim: App.me.nim,
-                name: App.me.name,
-                reason: existingRoomPlayer.lockReason || 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
-                lockedAt: existingRoomPlayer.lockedAt || Date.now()
-              };
-              render();
-              return;
-            }
-
             const prevPhase = App.room.phase;
             const prevStart = App.room.questionStartTime;
             const nextSeed = getStudentShuffleSeed(foundRoom.pin || targetPin, foundRoom.questionStartTime || 1);
@@ -15662,6 +15207,8 @@
                 maxScore: scoring.maxScore,
                 remainingSec: Number(existingRoomPlayer.answerTimeLeft) || 0
               };
+            } else if (existingRoomPlayer) {
+              mergeCloudDraftIntoStudentState(existingRoomPlayer);
             }
 
             syncPlayerScreenWithRoom(prevPhase, prevStart);

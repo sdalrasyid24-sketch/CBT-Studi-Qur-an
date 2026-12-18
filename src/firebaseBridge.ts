@@ -137,6 +137,9 @@ export interface LiveRoomPlayerPayload {
   violationCount?: number;
   isianResponses?: Record<string, IsianResponseItem>;
   isianOverrides?: Record<string, boolean>;
+  draftAnswers?: Record<string, number | string | string[]>;
+  draftArrange?: Record<string, string[]>;
+  draftActiveQ?: number;
 }
 
 export interface LiveRoomQuestionPayload {
@@ -620,6 +623,64 @@ function sanitizeIsianOverrides(raw: unknown): Record<string, boolean> {
   return out;
 }
 
+const DRAFT_KEY_REGEX = /^\d{1,3}$/;
+
+function sanitizeDraftAnswers(raw: unknown): Record<string, number | string | string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number | string | string[]> = {};
+  let count = 0;
+  for (const [rawKey, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 200) break;
+    const key = String(rawKey || '').trim();
+    if (!DRAFT_KEY_REGEX.test(key)) continue;
+    const idxNum = Number(key);
+    if (!Number.isInteger(idxNum) || idxNum < 0 || idxNum >= 200) continue;
+    if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 3) {
+      out[key] = val;
+      count += 1;
+    } else if (typeof val === 'string') {
+      const trimmed = val.slice(0, 200);
+      if (trimmed.trim().length > 0) {
+        out[key] = trimmed;
+        count += 1;
+      }
+    } else if (Array.isArray(val)) {
+      const words = val
+        .map((w) => clampString(w, 80, ''))
+        .filter(Boolean)
+        .slice(0, 12);
+      if (words.length > 0) {
+        out[key] = words;
+        count += 1;
+      }
+    }
+  }
+  return out;
+}
+
+function sanitizeDraftArrange(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  let count = 0;
+  for (const [rawKey, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 200) break;
+    const key = String(rawKey || '').trim();
+    if (!DRAFT_KEY_REGEX.test(key)) continue;
+    const idxNum = Number(key);
+    if (!Number.isInteger(idxNum) || idxNum < 0 || idxNum >= 200) continue;
+    if (!Array.isArray(val)) continue;
+    const words = val
+      .map((w) => clampString(w, 80, ''))
+      .filter(Boolean)
+      .slice(0, 12);
+    if (words.length > 0) {
+      out[key] = words;
+      count += 1;
+    }
+  }
+  return out;
+}
+
 export interface HostExamResultEntryRecord {
   id: string;
   pin: string;
@@ -801,6 +862,11 @@ function firestoreDocToLivePlayer(
     violationCount: typeof data.violationCount === 'number' ? data.violationCount : 0,
     isianResponses: sanitizeIsianResponses(data.isianResponses),
     isianOverrides: sanitizeIsianOverrides(data.isianOverrides),
+    draftAnswers: sanitizeDraftAnswers(data.draftAnswers),
+    draftArrange: sanitizeDraftArrange(data.draftArrange),
+    draftActiveQ: typeof data.draftActiveQ === 'number'
+      ? Math.max(0, Math.min(200, Math.floor(data.draftActiveQ)))
+      : 0,
   };
 }
 
@@ -2248,16 +2314,36 @@ class QuranCbtFirebaseBridge {
   async playerUpdateProgress(
     pin: string,
     playerId: string,
-    answeredCount: number
+    answeredCount: number,
+    draftState?: {
+      draftAnswers?: Record<string, unknown>;
+      draftArrange?: Record<string, unknown>;
+      draftActiveQ?: number;
+    }
   ): Promise<void> {
     if (!PIN_CLEAN_REGEX.test(pin)) return;
     const safeId = sanitizeId(playerId, 64, 'p');
     const pPath = `liveRooms/${pin}/players/${safeId}`;
+    const updatePayload: Record<string, unknown> = {
+      answeredCount: Math.max(0, Math.min(200, Math.floor(Number(answeredCount) || 0))),
+      locked: false,
+      lockedAt: 0,
+      lockReason: '',
+      updatedAt: serverTimestamp(),
+    };
+    if (draftState && typeof draftState === 'object') {
+      if (draftState.draftAnswers && typeof draftState.draftAnswers === 'object') {
+        updatePayload.draftAnswers = sanitizeDraftAnswers(draftState.draftAnswers);
+      }
+      if (draftState.draftArrange && typeof draftState.draftArrange === 'object') {
+        updatePayload.draftArrange = sanitizeDraftArrange(draftState.draftArrange);
+      }
+      if (typeof draftState.draftActiveQ === 'number' && Number.isFinite(draftState.draftActiveQ)) {
+        updatePayload.draftActiveQ = Math.max(0, Math.min(200, Math.floor(draftState.draftActiveQ)));
+      }
+    }
     try {
-      await updateDoc(doc(db, 'liveRooms', pin, 'players', safeId), {
-        answeredCount: Math.max(0, Math.min(200, Math.floor(Number(answeredCount) || 0))),
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(doc(db, 'liveRooms', pin, 'players', safeId), updatePayload);
     } catch (error) {
       console.warn('LiveRoom progress update warning:', pPath, error);
     }
@@ -2286,6 +2372,9 @@ class QuranCbtFirebaseBridge {
       correctCount: Math.max(0, Math.min(200, Math.floor(Number(summary.correctCount) || 0))),
       score: roundScore2(summary.score),
       answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(summary.answerTimeLeft) || 0))),
+      locked: false,
+      lockedAt: 0,
+      lockReason: '',
       updatedAt: serverTimestamp(),
     };
     if (typeof summary.objCorrectCount === 'number') {
@@ -2331,10 +2420,10 @@ class QuranCbtFirebaseBridge {
   }
 
   async playerReportMinimizeViolation(
-    pin: string,
-    playerId: string,
-    rawNim: string,
-    reason = 'Terdeteksi minimize atau keluar dari layar ujian CBT.',
+    _pin: string,
+    _playerId: string,
+    _rawNim: string,
+    _reason = 'Terlogout sementara dari layar ujian CBT.',
     _lockedAtMs?: number
   ): Promise<{
     ok: boolean;
@@ -2344,169 +2433,12 @@ class QuranCbtFirebaseBridge {
     alreadyUnlocked?: boolean;
     error?: string;
   }> {
-    if (!PIN_CLEAN_REGEX.test(pin)) {
-      return { ok: false, playerLocked: false, studentLocked: false, roomClosedOrEnded: true };
-    }
-    const safeId = sanitizeId(playerId, 64, 'p');
-    const cleanNim = normalizeNim(rawNim);
-    const safeReason = clampString(reason, 200, 'Terdeteksi minimize atau keluar dari layar ujian CBT.');
-    const now = Date.now();
-
-    const roomRef = doc(db, 'liveRooms', pin);
-    const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
-
-    let roomPhase = 'QUESTION';
-    try {
-      const roomSnap = await getDoc(roomRef);
-      if (!roomSnap.exists()) {
-        return { ok: false, playerLocked: false, studentLocked: false, roomClosedOrEnded: true };
-      }
-      const rData = roomSnap.data() as Record<string, unknown>;
-      roomPhase = typeof rData.phase === 'string' ? rData.phase : 'LOBBY';
-      if (roomPhase !== 'QUESTION') {
-        return { ok: false, playerLocked: false, studentLocked: false, roomClosedOrEnded: true };
-      }
-    } catch (err) {
-      return {
-        ok: false,
-        playerLocked: false,
-        studentLocked: false,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-
-    let prevPlayerViolations = 0;
-    let playerAlreadyLocked = false;
-    try {
-      const pSnap = await getDoc(pRef);
-      if (!pSnap.exists()) {
-        return { ok: false, playerLocked: false, studentLocked: false, error: 'Dokumen peserta belum ada di ruang Cloud.' };
-      }
-      const pData = pSnap.data() as Record<string, unknown>;
-      if (pData.submitted === true) {
-        return { ok: true, playerLocked: false, studentLocked: false, roomClosedOrEnded: true };
-      }
-      playerAlreadyLocked = pData.locked === true;
-      prevPlayerViolations = typeof pData.violationCount === 'number' ? pData.violationCount : 0;
-    } catch (err) {
-      console.warn('Gagal membaca status pemain sebelum kunci pelanggaran:', err);
-      return {
-        ok: false,
-        playerLocked: false,
-        studentLocked: false,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-
-    const playerLockPayload = {
-      locked: true,
-      lockedAt: now,
-      lockReason: safeReason,
-      violationCount: Math.min(50, prevPlayerViolations + 1),
-      score: 0,
-      correctCount: 0,
-      answeredCount: 0,
-      answeredQIndex: -1,
-      answerOption: -1,
-      answerWords: [] as string[],
-      answerTimeLeft: 0,
-      submitted: false,
-      submittedAt: 0,
-      updatedAt: serverTimestamp(),
+    // Peraturan terbaru: jangan mengunci akun atau mereset jawaban saat terlogout/minimize
+    return {
+      ok: true,
+      playerLocked: false,
+      studentLocked: false,
     };
-
-    let sRef: ReturnType<typeof doc> | null = null;
-    let studentLockPayload: Record<string, unknown> | null = null;
-    let studentAlreadyLocked = false;
-
-    if (NIM_VALID_REGEX.test(cleanNim) && safeId === `nim_${cleanNim.toLowerCase()}`) {
-      sRef = doc(db, 'students', cleanNim);
-      try {
-        const sSnap = await getDoc(sRef);
-        if (sSnap.exists()) {
-          const sData = sSnap.data() as Record<string, unknown>;
-          if (sData.locked === true) {
-            studentAlreadyLocked = true;
-          } else {
-            const prevStudentViolations =
-              typeof sData.violationCount === 'number' ? sData.violationCount : 0;
-            studentLockPayload = {
-              locked: true,
-              lockedAt: now,
-              lockReason: safeReason,
-              violationCount: Math.min(100, prevStudentViolations + 1),
-              lockedPin: pin,
-              updatedAt: serverTimestamp(),
-            };
-          }
-        }
-      } catch (err) {
-        console.warn('Gagal memeriksa dokumen students untuk kunci otomatis:', err);
-      }
-    }
-
-    // Jika keduanya sudah terkunci di Cloud, selesai
-    if (playerAlreadyLocked && (!studentLockPayload || studentAlreadyLocked)) {
-      return { ok: true, playerLocked: true, studentLocked: studentAlreadyLocked };
-    }
-
-    // Jika player sudah terkunci namun dokumen students/{nim} belum, kunci students/{nim} secara terpisah
-    if (playerAlreadyLocked && sRef && studentLockPayload) {
-      try {
-        await updateDoc(sRef, studentLockPayload);
-        return { ok: true, playerLocked: true, studentLocked: true };
-      } catch (err) {
-        console.warn('Gagal melengkapi kunci dokumen students/{nim}:', err);
-        return {
-          ok: true,
-          playerLocked: true,
-          studentLocked: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
-    }
-
-    // Commit atomik liveRooms/{pin}/players/{playerId} + students/{nim}
-    const batch = writeBatch(db);
-    batch.update(pRef, playerLockPayload);
-    if (sRef && studentLockPayload) {
-      batch.update(sRef, studentLockPayload);
-    }
-
-    try {
-      await batch.commit();
-      return {
-        ok: true,
-        playerLocked: true,
-        studentLocked: Boolean(studentAlreadyLocked || (sRef && studentLockPayload)),
-      };
-    } catch (error) {
-      console.warn('Batch kunci pelanggaran minimize gagal, mencoba fallback bertahap:', error);
-      let playerLocked = false;
-      let studentLocked = studentAlreadyLocked;
-      try {
-        await updateDoc(pRef, playerLockPayload);
-        playerLocked = true;
-      } catch (fallbackErr) {
-        console.warn('Fallback kunci player liveRooms juga gagal:', fallbackErr);
-      }
-
-      if (playerLocked && sRef && studentLockPayload) {
-        try {
-          await updateDoc(sRef, studentLockPayload);
-          studentLocked = true;
-        } catch (sErr) {
-          console.warn('Fallback kunci dokumen students/{nim} gagal:', sErr);
-        }
-      }
-
-      return {
-        ok: playerLocked,
-        playerLocked,
-        studentLocked,
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
   }
 
   async hostUnlockPlayerAccount(
@@ -2591,19 +2523,6 @@ class QuranCbtFirebaseBridge {
       locked: false,
       lockedAt: 0,
       lockReason: '',
-      score: 0,
-      lastDelta: 0,
-      lastBasePoints: 0,
-      lastStreakBonus: 0,
-      streak: 0,
-      correctCount: 0,
-      answeredQIndex: -1,
-      answerOption: -1,
-      answerWords: [] as string[],
-      answerTimeLeft: 0,
-      answeredCount: 0,
-      submitted: false,
-      submittedAt: 0,
       updatedAt: serverTimestamp(),
     };
 

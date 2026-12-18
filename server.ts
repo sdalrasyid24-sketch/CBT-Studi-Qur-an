@@ -47,6 +47,9 @@ interface RoomPlayer {
   violationCount?: number;
   isianResponses?: Record<string, unknown>;
   isianOverrides?: Record<string, boolean>;
+  draftAnswers?: Record<string, unknown>;
+  draftArrange?: Record<string, unknown>;
+  draftActiveQ?: number;
   skill?: number;
 }
 
@@ -717,29 +720,18 @@ async function startServer() {
     const fromHost = Boolean(req.body?.fromHost);
 
     if (entry && (entry.state.phase === 'QUESTION' || entry.state.phase === 'FINAL') && targetPlayer && !targetPlayer.submitted) {
-      const alreadyLockedSameEvent = Boolean(
-        targetPlayer.locked && Math.abs((targetPlayer.lockedAt || 0) - lockedAt) < 10000
+      const alreadyNotifiedSameEvent = Boolean(
+        Math.abs((targetPlayer.lockedAt || 0) - lockedAt) < 10000
       );
-      targetPlayer.score = 0;
-      targetPlayer.lastDelta = 0;
-      targetPlayer.lastBasePoints = 0;
-      targetPlayer.lastStreakBonus = 0;
-      targetPlayer.streak = 0;
-      targetPlayer.correctCount = 0;
-      targetPlayer.currentAnswer = null;
-      targetPlayer.answerTimeLeft = 0;
-      targetPlayer.answeredCount = 0;
-      targetPlayer.submitted = false;
-      targetPlayer.submittedAt = 0;
-      targetPlayer.locked = true;
+      targetPlayer.locked = false;
       targetPlayer.lockedAt = lockedAt;
       targetPlayer.lockReason = reason;
-      if (!alreadyLockedSameEvent) {
+      if (!alreadyNotifiedSameEvent) {
         targetPlayer.violationCount = Math.min(50, (targetPlayer.violationCount || 0) + 1);
       }
       entry.updatedAt = now;
 
-      if (!alreadyLockedSameEvent && !fromHost) {
+      if (!alreadyNotifiedSameEvent && !fromHost) {
         if (entry.hostSocket && entry.hostSocket.readyState === WebSocket.OPEN) {
           sendJson(entry.hostSocket, {
             type: 'PLAYER_VIOLATION',
@@ -761,16 +753,16 @@ async function startServer() {
 
     let rosterEntry = studentRoster.get(nim);
     if (rosterEntry) {
-      const alreadyLockedSameEvent = Boolean(
-        rosterEntry.locked && Math.abs((rosterEntry.lockedAt || 0) - lockedAt) < 4000
+      const alreadyNotifiedSameEvent = Boolean(
+        Math.abs((rosterEntry.lockedAt || 0) - lockedAt) < 4000
       );
-      rosterEntry.locked = true;
+      rosterEntry.locked = false;
       rosterEntry.lockedAt = lockedAt;
       rosterEntry.lockReason = reason;
-      if (!alreadyLockedSameEvent) {
+      if (!alreadyNotifiedSameEvent) {
         rosterEntry.violationCount = Math.min(100, (rosterEntry.violationCount || 0) + 1);
       }
-      rosterEntry.lockedPin = PIN_REGEX.test(pin) ? pin : rosterEntry.lockedPin || '';
+      rosterEntry.lockedPin = '';
       rosterEntry.updatedAt = now;
       studentRoster.set(nim, rosterEntry);
       saveStudentsToDisk();
@@ -779,18 +771,18 @@ async function startServer() {
         nim,
         name: targetPlayer?.name || studentName || nim,
         className: targetPlayer?.className || className || '',
-        locked: true,
+        locked: false,
         lockedAt,
         lockReason: reason,
         violationCount: 1,
-        lockedPin: PIN_REGEX.test(pin) ? pin : '',
+        lockedPin: '',
         updatedAt: now,
       };
       studentRoster.set(nim, rosterEntry);
       saveStudentsToDisk();
     }
 
-    res.json({ ok: true, locked: true, lockedAt, student: rosterEntry || null });
+    res.json({ ok: true, locked: false, lockedAt, student: rosterEntry || null });
   });
 
   // Endpoint khusus Dosen: reset & buka kunci akun satu mahasiswa agar bisa login kembali
@@ -819,7 +811,7 @@ async function startServer() {
       saveStudentsToDisk();
     }
 
-    // Buka kunci & pastikan jawaban tetap 0 di seluruh ruang ujian aktif untuk NIM tersebut
+    // Buka kunci tanpa menghapus jawaban yang sudah tersimpan di ruang ujian aktif
     for (const entry of rooms.values()) {
       let modified = false;
       for (const p of entry.state.players) {
@@ -827,17 +819,6 @@ async function startServer() {
           p.locked = false;
           p.lockedAt = 0;
           p.lockReason = '';
-          p.score = 0;
-          p.lastDelta = 0;
-          p.lastBasePoints = 0;
-          p.lastStreakBonus = 0;
-          p.streak = 0;
-          p.correctCount = 0;
-          p.currentAnswer = null;
-          p.answerTimeLeft = 0;
-          p.answeredCount = 0;
-          p.submitted = false;
-          p.submittedAt = 0;
           modified = true;
         }
       }
@@ -883,11 +864,6 @@ async function startServer() {
           p.locked = false;
           p.lockedAt = 0;
           p.lockReason = '';
-          p.score = 0;
-          p.correctCount = 0;
-          p.answeredCount = 0;
-          p.submitted = false;
-          p.submittedAt = 0;
           modified = true;
         }
       }
@@ -1288,6 +1264,15 @@ async function startServer() {
         const target = entry.state.players.find((p) => p.id === playerId);
         if (target && !target.submitted) {
           target.answeredCount = Math.max(0, Math.min(200, Math.floor(Number(payload?.answeredCount) || 0)));
+          if (payload?.draftAnswers && typeof payload.draftAnswers === 'object' && !Array.isArray(payload.draftAnswers)) {
+            target.draftAnswers = payload.draftAnswers as Record<string, unknown>;
+          }
+          if (payload?.draftArrange && typeof payload.draftArrange === 'object' && !Array.isArray(payload.draftArrange)) {
+            target.draftArrange = payload.draftArrange as Record<string, unknown>;
+          }
+          if (typeof payload?.draftActiveQ === 'number' && Number.isFinite(payload.draftActiveQ)) {
+            target.draftActiveQ = Math.max(0, Math.min(200, Math.floor(payload.draftActiveQ)));
+          }
           entry.updatedAt = Date.now();
         }
 
@@ -1361,24 +1346,13 @@ async function startServer() {
             : undefined;
 
         if (entry && target && !target.submitted) {
-          const alreadyLockedSameEvent = Boolean(
-            target.locked && Math.abs((target.lockedAt || 0) - lockedAt) < 4000
+          const alreadyNotifiedSameEvent = Boolean(
+            Math.abs((target.lockedAt || 0) - lockedAt) < 4000
           );
-          target.score = 0;
-          target.lastDelta = 0;
-          target.lastBasePoints = 0;
-          target.lastStreakBonus = 0;
-          target.streak = 0;
-          target.correctCount = 0;
-          target.currentAnswer = null;
-          target.answerTimeLeft = 0;
-          target.answeredCount = 0;
-          target.submitted = false;
-          target.submittedAt = 0;
-          target.locked = true;
+          target.locked = false;
           target.lockedAt = lockedAt;
           target.lockReason = reason;
-          if (!alreadyLockedSameEvent) {
+          if (!alreadyNotifiedSameEvent) {
             target.violationCount = Math.min(50, (target.violationCount || 0) + 1);
           }
           entry.updatedAt = now;
@@ -1388,16 +1362,16 @@ async function startServer() {
         if (effectiveNim) {
           const rosterRec = studentRoster.get(effectiveNim);
           if (rosterRec) {
-            const alreadyLockedSameEvent = Boolean(
-              rosterRec.locked && Math.abs((rosterRec.lockedAt || 0) - lockedAt) < 4000
+            const alreadyNotifiedSameEvent = Boolean(
+              Math.abs((rosterRec.lockedAt || 0) - lockedAt) < 4000
             );
-            rosterRec.locked = true;
+            rosterRec.locked = false;
             rosterRec.lockedAt = lockedAt;
             rosterRec.lockReason = reason;
-            if (!alreadyLockedSameEvent) {
+            if (!alreadyNotifiedSameEvent) {
               rosterRec.violationCount = Math.min(100, (rosterRec.violationCount || 0) + 1);
             }
-            rosterRec.lockedPin = pin;
+            rosterRec.lockedPin = '';
             rosterRec.updatedAt = now;
             studentRoster.set(effectiveNim, rosterRec);
             saveStudentsToDisk();
@@ -1406,11 +1380,11 @@ async function startServer() {
               nim: effectiveNim,
               name: target?.name || studentName || effectiveNim,
               className: target?.className || '',
-              locked: true,
+              locked: false,
               lockedAt,
               lockReason: reason,
               violationCount: 1,
-              lockedPin: pin,
+              lockedPin: '',
               updatedAt: now,
             });
             saveStudentsToDisk();
