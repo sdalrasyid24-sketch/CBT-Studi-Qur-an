@@ -25,9 +25,24 @@ import {
   db,
   googleProvider,
   handleFirestoreError,
+  isTransientOfflineError,
   OperationType,
+  recoverFirestoreNetwork,
 } from './firebase';
 import * as XLSX from 'xlsx';
+
+async function withOfflineRetry<T>(task: () => Promise<T>): Promise<T> {
+  try {
+    return await task();
+  } catch (err) {
+    if (isTransientOfflineError(err)) {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      await recoverFirestoreNetwork();
+      return await task();
+    }
+    throw err;
+  }
+}
 
 export interface StudentRosterRecord {
   nim: string;
@@ -351,6 +366,17 @@ function extractReadableError(err: unknown): string {
   }
   if (raw.includes('auth/popup-closed-by-user')) {
     return 'Popup login Google ditutup sebelum selesai.';
+  }
+  if (raw.includes('auth/network-request-failed') || raw.includes('Fetching auth token failed')) {
+    return 'Koneksi jaringan ke layanan autentikasi Google gagal. Periksa internet Anda lalu coba lagi.';
+  }
+  if (
+    raw.includes('the client is offline') ||
+    raw.includes('client is offline') ||
+    raw.includes('Could not reach Cloud Firestore backend') ||
+    raw.includes('unavailable')
+  ) {
+    return 'Koneksi ke Cloud Firestore sedang terputus (offline). Periksa koneksi internet Anda.';
   }
   if (raw.includes('auth/unauthorized-domain')) {
     const host = typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'domain ini';
@@ -873,6 +899,15 @@ class QuranCbtFirebaseBridge {
 
   constructor() {
     this.loadPersistedHostSecrets();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => {
+        void recoverFirestoreNetwork().then(() => {
+          if (auth.currentUser && this.defaultPacksRef && this.packsCallback) {
+            void this.startSync(this.defaultPacksRef, this.packsCallback).catch(() => {});
+          }
+        });
+      });
+    }
     onAuthStateChanged(auth, (user) => {
       this.updateStatus({
         user: formatUser(user),
@@ -880,7 +915,7 @@ class QuranCbtFirebaseBridge {
         error: null,
       });
       if (user && this.defaultPacksRef && this.packsCallback) {
-        void this.startSync(this.defaultPacksRef, this.packsCallback);
+        void this.startSync(this.defaultPacksRef, this.packsCallback).catch(() => {});
       } else if (!user) {
         this.stopListeners();
         this.updateStatus({ connected: false, syncing: false, seeded: false });
@@ -963,7 +998,7 @@ class QuranCbtFirebaseBridge {
     this.defaultPacksRef = defaultPacks;
     this.packsCallback = onPackQuestionsUpdated;
     if (auth.currentUser) {
-      void this.startSync(defaultPacks, onPackQuestionsUpdated);
+      void this.startSync(defaultPacks, onPackQuestionsUpdated).catch(() => {});
     }
   }
 
@@ -1002,6 +1037,10 @@ class QuranCbtFirebaseBridge {
           syncing: false,
           error: extractReadableError(error),
         });
+        if (isTransientOfflineError(error)) {
+          console.warn(`Firestore listener ${questionsPath} offline:`, extractReadableError(error));
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, questionsPath);
       }
     );
@@ -1090,9 +1129,12 @@ class QuranCbtFirebaseBridge {
     const packsPath = 'quizPacks';
     let existingPackIds = new Set<string>();
     try {
-      const snap = await getDocs(collection(db, packsPath));
+      const snap = await withOfflineRetry(() => getDocs(collection(db, packsPath)));
       existingPackIds = new Set(snap.docs.map((d) => d.id));
     } catch (error) {
+      if (isTransientOfflineError(error)) {
+        throw error;
+      }
       handleFirestoreError(error, OperationType.LIST, packsPath);
     }
 
@@ -1601,55 +1643,63 @@ class QuranCbtFirebaseBridge {
       const mutableFields = buildLiveRoomMutableFields(room);
 
       try {
-        let existsInCloud = this.activeLiveRoomCreatedPins.has(pin);
-        if (!existsInCloud) {
-          const snap = await getDoc(roomRef);
-          existsInCloud = snap.exists();
-        }
+        return await withOfflineRetry(async () => {
+          let existsInCloud = this.activeLiveRoomCreatedPins.has(pin);
+          if (!existsInCloud) {
+            const snap = await getDoc(roomRef);
+            existsInCloud = snap.exists();
+          }
 
-        if (existsInCloud) {
-          const batch = writeBatch(db);
-          const authorized = await this.attachHostAuthUpdate(batch, pin);
-          if (!authorized) return false;
-          batch.update(roomRef, mutableFields);
-          await batch.commit();
-        } else {
-          const user = auth.currentUser;
-          const hostUid =
-            user && user.uid
-              ? sanitizeId(user.uid, 128, 'admin')
-              : this.hostWorkspaceId
-                ? sanitizeId(`ws_${this.hostWorkspaceId}`, 128, 'host')
-                : `host_${generateRandomToken(16)}`;
-          const hostKey = await this.deriveSharedRoomHostKey(pin);
-          const nonce = generateRandomToken(20);
-          const proof = await sha256HexUpper(`${nonce}:${hostKey}`);
+          if (existsInCloud) {
+            const batch = writeBatch(db);
+            const authorized = await this.attachHostAuthUpdate(batch, pin);
+            if (!authorized) return false;
+            batch.update(roomRef, mutableFields);
+            await batch.commit();
+          } else {
+            const user = auth.currentUser;
+            const hostUid =
+              user && user.uid
+                ? sanitizeId(user.uid, 128, 'admin')
+                : this.hostWorkspaceId
+                  ? sanitizeId(`ws_${this.hostWorkspaceId}`, 128, 'host')
+                  : `host_${generateRandomToken(16)}`;
+            const hostKey = await this.deriveSharedRoomHostKey(pin);
+            const nonce = generateRandomToken(20);
+            const proof = await sha256HexUpper(`${nonce}:${hostKey}`);
 
-          const batch = writeBatch(db);
-          batch.set(roomRef, {
-            pin,
-            hostUid,
-            ...mutableFields,
-            phase: 'LOBBY',
-            createdAt: serverTimestamp(),
-          });
-          batch.set(hostAuthRef, {
-            pin,
-            hostUid,
-            hostKey,
-            nonce,
-            proof,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          await batch.commit();
-          this.liveRoomHostSecrets.set(pin, { hostUid, hostKey });
-          this.persistHostSecrets();
-        }
+            const batch = writeBatch(db);
+            batch.set(roomRef, {
+              pin,
+              hostUid,
+              ...mutableFields,
+              phase: 'LOBBY',
+              createdAt: serverTimestamp(),
+            });
+            batch.set(hostAuthRef, {
+              pin,
+              hostUid,
+              hostKey,
+              nonce,
+              proof,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            await batch.commit();
+            this.liveRoomHostSecrets.set(pin, { hostUid, hostKey });
+            this.persistHostSecrets();
+          }
 
-        this.activeLiveRoomCreatedPins.add(pin);
-        return true;
+          this.activeLiveRoomCreatedPins.add(pin);
+          return true;
+        });
       } catch (error) {
+        if (isTransientOfflineError(error)) {
+          const readable = extractReadableError(error);
+          this.updateStatus({ syncing: false, error: readable });
+          console.warn(`LiveRoom ${roomPath} tertunda karena offline:`, readable);
+          return false;
+        }
         handleFirestoreError(error, OperationType.WRITE, roomPath);
       }
     });
@@ -1663,23 +1713,29 @@ class QuranCbtFirebaseBridge {
       const roomRef = doc(db, 'liveRooms', pin);
       const roomPath = `liveRooms/${pin}`;
       try {
-        const snap = await getDoc(roomRef);
-        if (snap.exists()) {
-          const batch = writeBatch(db);
-          const authorized = await this.attachHostAuthUpdate(batch, pin);
-          if (authorized) {
-            batch.update(roomRef, {
-              phase: 'CLOSED',
-              closeReason: clampString(reason, 200, 'Sesi ujian CBT telah ditutup oleh Dosen/Pengawas.'),
-              updatedAt: serverTimestamp(),
-            });
-            await batch.commit();
+        await withOfflineRetry(async () => {
+          const snap = await getDoc(roomRef);
+          if (snap.exists()) {
+            const batch = writeBatch(db);
+            const authorized = await this.attachHostAuthUpdate(batch, pin);
+            if (authorized) {
+              batch.update(roomRef, {
+                phase: 'CLOSED',
+                closeReason: clampString(reason, 200, 'Sesi ujian CBT telah ditutup oleh Dosen/Pengawas.'),
+                updatedAt: serverTimestamp(),
+              });
+              await batch.commit();
+            }
           }
-        }
+        });
         this.activeLiveRoomCreatedPins.delete(pin);
         // Pertahankan secret di liveRoomHostSecrets agar Dosen tetap bisa membuka blokir students/{nim} pada PIN ini
         this.persistHostSecrets();
       } catch (error) {
+        if (isTransientOfflineError(error)) {
+          console.warn(`Gagal menutup ${roomPath} sementara (offline):`, extractReadableError(error));
+          return;
+        }
         handleFirestoreError(error, OperationType.UPDATE, roomPath);
       }
     });
@@ -1708,6 +1764,10 @@ class QuranCbtFirebaseBridge {
         onPlayersChanged(list);
       },
       (error) => {
+        if (isTransientOfflineError(error)) {
+          console.warn(`LiveRoom host players listener offline (${playersPath}):`, extractReadableError(error));
+          return;
+        }
         console.error('LiveRoom host players listener error:', error);
         handleFirestoreError(error, OperationType.LIST, playersPath);
       }
@@ -1997,7 +2057,7 @@ class QuranCbtFirebaseBridge {
     if (!PIN_CLEAN_REGEX.test(pin)) return null;
     const roomPath = `liveRooms/${pin}`;
     try {
-      const snap = await getDoc(doc(db, 'liveRooms', pin));
+      const snap = await withOfflineRetry(() => getDoc(doc(db, 'liveRooms', pin)));
       if (!snap.exists()) return null;
       const room = firestoreDocToLiveRoom(snap.data() as Record<string, unknown>);
       if (room.phase === 'CLOSED') return null;
@@ -2017,6 +2077,10 @@ class QuranCbtFirebaseBridge {
       }
       return room;
     } catch (error) {
+      if (isTransientOfflineError(error)) {
+        console.warn(`Lookup ${roomPath} gagal sementara (offline):`, extractReadableError(error));
+        return null;
+      }
       handleFirestoreError(error, OperationType.GET, roomPath);
     }
   }
@@ -2027,15 +2091,20 @@ class QuranCbtFirebaseBridge {
     const pPath = `liveRooms/${pin}/players/${safeId}`;
     const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
     try {
-      const existing = await getDoc(pRef);
-      if (existing.exists()) {
-        return;
-      }
-      await setDoc(
-        pRef,
-        buildLivePlayerCreatePayload(pin, { ...player, isBot: false })
-      );
+      await withOfflineRetry(async () => {
+        const existing = await getDoc(pRef);
+        if (existing.exists()) {
+          return;
+        }
+        await setDoc(
+          pRef,
+          buildLivePlayerCreatePayload(pin, { ...player, isBot: false })
+        );
+      });
     } catch (error) {
+      if (isTransientOfflineError(error)) {
+        throw new Error(extractReadableError(error));
+      }
       handleFirestoreError(error, OperationType.CREATE, pPath);
     }
   }
@@ -2051,78 +2120,84 @@ class QuranCbtFirebaseBridge {
       const colPath = `liveRooms/${pin}/questions`;
       const CHUNK_SIZE = 25;
       try {
-        // Bersihkan dokumen soal lama pada PIN yang sama jika sesi diulang (dalam batch kecil)
-        const existingSnap = await getDocs(
-          query(collection(db, 'liveRooms', pin, 'questions'), where('pin', '==', pin))
-        );
-        if (!existingSnap.empty) {
-          const existingDocs = existingSnap.docs;
-          for (let i = 0; i < existingDocs.length; i += CHUNK_SIZE) {
-            const delBatch = writeBatch(db);
-            const delAuth = await this.attachHostAuthUpdate(delBatch, pin);
-            if (!delAuth) return false;
-            existingDocs.slice(i, i + CHUNK_SIZE).forEach((d) => delBatch.delete(d.ref));
-            await delBatch.commit();
+        return await withOfflineRetry(async () => {
+          // Bersihkan dokumen soal lama pada PIN yang sama jika sesi diulang (dalam batch kecil)
+          const existingSnap = await getDocs(
+            query(collection(db, 'liveRooms', pin, 'questions'), where('pin', '==', pin))
+          );
+          if (!existingSnap.empty) {
+            const existingDocs = existingSnap.docs;
+            for (let i = 0; i < existingDocs.length; i += CHUNK_SIZE) {
+              const delBatch = writeBatch(db);
+              const delAuth = await this.attachHostAuthUpdate(delBatch, pin);
+              if (!delAuth) return false;
+              existingDocs.slice(i, i + CHUNK_SIZE).forEach((d) => delBatch.delete(d.ref));
+              await delBatch.commit();
+            }
           }
-        }
 
-        if (safeList.length === 0) return true;
+          if (safeList.length === 0) return true;
 
-        for (let start = 0; start < safeList.length; start += CHUNK_SIZE) {
-          const slice = safeList.slice(start, start + CHUNK_SIZE);
-          const batch = writeBatch(db);
-          const authorized = await this.attachHostAuthUpdate(batch, pin);
-          if (!authorized) return false;
+          for (let start = 0; start < safeList.length; start += CHUNK_SIZE) {
+            const slice = safeList.slice(start, start + CHUNK_SIZE);
+            const batch = writeBatch(db);
+            const authorized = await this.attachHostAuthUpdate(batch, pin);
+            if (!authorized) return false;
 
-          slice.forEach((item, offset) => {
-            const idx = start + offset;
-            const qId = `q_${idx}`;
-            const rawWords = Array.isArray(item.correctOrder)
-              ? item.correctOrder
-              : Array.isArray(item.words)
-                ? item.words
+            slice.forEach((item, offset) => {
+              const idx = start + offset;
+              const qId = `q_${idx}`;
+              const rawWords = Array.isArray(item.correctOrder)
+                ? item.correctOrder
+                : Array.isArray(item.words)
+                  ? item.words
+                  : [];
+              const qType: QuestionType =
+                item.type === 'tf' || item.type === 'arrange' || item.type === 'isian' || item.type === 'mcq'
+                  ? item.type
+                  : rawWords.length >= 2
+                    ? 'arrange'
+                    : Array.isArray(item.options) && item.options.length === 2
+                      ? 'tf'
+                      : 'mcq';
+
+              const options = Array.isArray(item.options)
+                ? item.options.map((o) => clampString(o, 200, '')).filter(Boolean).slice(0, 4)
                 : [];
-            const qType: QuestionType =
-              item.type === 'tf' || item.type === 'arrange' || item.type === 'isian' || item.type === 'mcq'
-                ? item.type
-                : rawWords.length >= 2
-                  ? 'arrange'
-                  : Array.isArray(item.options) && item.options.length === 2
-                    ? 'tf'
-                    : 'mcq';
+              const words = rawWords.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12);
+              const shuffledWords = Array.isArray(item.shuffledWords)
+                ? item.shuffledWords.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12)
+                : [];
+              const parsedCorrect = Math.floor(Number(item.correct ?? 0));
+              const correct = parsedCorrect >= 0 && parsedCorrect <= 3 ? parsedCorrect : 0;
 
-            const options = Array.isArray(item.options)
-              ? item.options.map((o) => clampString(o, 200, '')).filter(Boolean).slice(0, 4)
-              : [];
-            const words = rawWords.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12);
-            const shuffledWords = Array.isArray(item.shuffledWords)
-              ? item.shuffledWords.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12)
-              : [];
-            const parsedCorrect = Math.floor(Number(item.correct ?? 0));
-            const correct = parsedCorrect >= 0 && parsedCorrect <= 3 ? parsedCorrect : 0;
-
-            const qRef = doc(db, 'liveRooms', pin, 'questions', qId);
-            batch.set(qRef, {
-              id: qId,
-              pin,
-              orderIndex: idx,
-              type: qType,
-              question: clampString(item.q, 500, `Soal #${idx + 1}`),
-              arabic: clampString(item.arabic ?? '', 500, ''),
-              options,
-              correct,
-              words,
-              shuffledWords,
-              explanation: clampString(item.explanation ?? '', 1000, ''),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
+              const qRef = doc(db, 'liveRooms', pin, 'questions', qId);
+              batch.set(qRef, {
+                id: qId,
+                pin,
+                orderIndex: idx,
+                type: qType,
+                question: clampString(item.q, 500, `Soal #${idx + 1}`),
+                arabic: clampString(item.arabic ?? '', 500, ''),
+                options,
+                correct,
+                words,
+                shuffledWords,
+                explanation: clampString(item.explanation ?? '', 1000, ''),
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
             });
-          });
 
-          await batch.commit();
-        }
-        return true;
+            await batch.commit();
+          }
+          return true;
+        });
       } catch (error) {
+        if (isTransientOfflineError(error)) {
+          console.warn(`Publish soal ${colPath} tertunda (offline):`, extractReadableError(error));
+          return false;
+        }
         handleFirestoreError(error, OperationType.WRITE, colPath);
       }
     });
@@ -2132,8 +2207,8 @@ class QuranCbtFirebaseBridge {
     if (!PIN_CLEAN_REGEX.test(pin)) return [];
     const colPath = `liveRooms/${pin}/questions`;
     try {
-      const snap = await getDocs(
-        query(collection(db, 'liveRooms', pin, 'questions'), where('pin', '==', pin))
+      const snap = await withOfflineRetry(() =>
+        getDocs(query(collection(db, 'liveRooms', pin, 'questions'), where('pin', '==', pin)))
       );
       const rows = snap.docs
         .map((d) => {
@@ -2162,6 +2237,10 @@ class QuranCbtFirebaseBridge {
         .sort((a, b) => a.orderIndex - b.orderIndex);
       return rows.map((r) => r.payload);
     } catch (error) {
+      if (isTransientOfflineError(error)) {
+        console.warn(`Ambil soal ${colPath} tertunda (offline):`, extractReadableError(error));
+        return [];
+      }
       handleFirestoreError(error, OperationType.LIST, colPath);
     }
   }
@@ -2216,8 +2295,14 @@ class QuranCbtFirebaseBridge {
       submitDoc.isianResponses = sanitizeIsianResponses(summary.isianResponses);
     }
     try {
-      await updateDoc(doc(db, 'liveRooms', pin, 'players', safeId), submitDoc);
+      await withOfflineRetry(() =>
+        updateDoc(doc(db, 'liveRooms', pin, 'players', safeId), submitDoc)
+      );
     } catch (error) {
+      if (isTransientOfflineError(error)) {
+        console.warn(`Submit ujian ${pPath} tertunda (offline):`, extractReadableError(error));
+        return;
+      }
       handleFirestoreError(error, OperationType.UPDATE, pPath);
     }
   }

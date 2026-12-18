@@ -15329,6 +15329,18 @@
       initFirebaseBridge();
     });
 
+    window.addEventListener('online', () => {
+      if (App.role !== 'HOST') return;
+      const list = Array.isArray(App.sessions) && App.sessions.length > 0
+        ? App.sessions
+        : (App.room && App.room.pin ? [{ id: 'sess_active', room: App.room, cloudStatus: App.roomCloudStatus }] : []);
+      list.forEach((sess) => {
+        if (sess && sess.room && sess.room.pin && sess.cloudStatus !== 'synced') {
+          syncRoomToCloud(sess).catch(() => {});
+        }
+      });
+    });
+
     function restoreHostFromStorage() {
       const savedAdmin = loadAdminSession();
       if (!savedAdmin || !savedAdmin.token) return false;
