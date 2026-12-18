@@ -488,6 +488,18 @@
           "type": "integer",
           "description": "Number of recorded minimize/tab-switch violations in this exam session (0..50)."
         },
+        "objCorrectCount": {
+          "type": "integer",
+          "description": "Optional count of correct objective questions (mcq/tf/arrange, 0..200) used for exact score recalculation when lecturer overrides short-answer grades."
+        },
+        "isianResponses": {
+          "type": "object",
+          "description": "Optional bounded map (<= 60 entries) of student short-answer responses keyed by canonical question ID (q_<index>) containing prompt, accepted keys, student answer, and autoCorrect flag."
+        },
+        "isianOverrides": {
+          "type": "object",
+          "description": "Optional bounded map (<= 60 entries) of lecturer manual grading overrides (boolean true=Benar, false=Salah) keyed by canonical question ID (q_<index>)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -1419,6 +1431,18 @@
         "isBot": {
           "type": "boolean",
           "description": "Whether entry is a simulation bot."
+        },
+        "objCorrectCount": {
+          "type": "integer",
+          "description": "Optional count of correct objective questions (mcq/tf/arrange, 0..200) for exact manual short-answer score recalculation."
+        },
+        "isianResponses": {
+          "type": "object",
+          "description": "Optional bounded map (<= 60 entries) of student short-answer responses keyed by canonical question ID (q_<index>)."
+        },
+        "isianOverrides": {
+          "type": "object",
+          "description": "Optional bounded map (<= 60 entries) of lecturer manual grading overrides (boolean true=Benar, false=Salah) keyed by canonical question ID (q_<index>)."
         },
         "createdAt": {
           "type": "string",

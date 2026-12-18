@@ -349,9 +349,10 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'pin', 'name', 'nim', 'className', 'avatarId', 'avatarEmoji', 'avatarLabel', 'avatarBg',
           'score', 'lastDelta', 'lastBasePoints', 'lastStreakBonus', 'streak',
-          'correctCount', 'isBot', 'answeredQIndex', 'answerOption', 'answerWords',
+          'correctCount', 'objCorrectCount', 'isBot', 'answeredQIndex', 'answerOption', 'answerWords',
           'answerTimeLeft', 'answeredCount', 'submitted', 'submittedAt',
           'locked', 'lockedAt', 'lockReason', 'violationCount',
+          'isianResponses', 'isianOverrides',
           'createdAt', 'updatedAt'
         ]) &&
         isValidShortId(data.id) &&
@@ -371,6 +372,7 @@ service cloud.firestore {
         data.lastStreakBonus is int && data.lastStreakBonus >= 0 && data.lastStreakBonus <= 1000 &&
         data.streak is int && data.streak >= 0 && data.streak <= 200 &&
         data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 200 &&
+        (!('objCorrectCount' in data) || (data.objCorrectCount is int && data.objCorrectCount >= 0 && data.objCorrectCount <= 200)) &&
         data.isBot is bool &&
         data.answeredQIndex is int && data.answeredQIndex >= -1 && data.answeredQIndex <= 200 &&
         data.answerOption is int && data.answerOption >= -1 && data.answerOption <= 3 &&
@@ -383,6 +385,8 @@ service cloud.firestore {
         data.lockedAt is int && data.lockedAt >= 0 &&
         data.lockReason is string && data.lockReason.size() >= 0 && data.lockReason.size() <= 200 &&
         data.violationCount is int && data.violationCount >= 0 && data.violationCount <= 50 &&
+        (!('isianResponses' in data) || (data.isianResponses is map && data.isianResponses.size() <= 60)) &&
+        (!('isianOverrides' in data) || (data.isianOverrides is map && data.isianOverrides.size() <= 60)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -395,6 +399,7 @@ service cloud.firestore {
         data.lastStreakBonus == 0 &&
         data.streak == 0 &&
         data.correctCount == 0 &&
+        (!('objCorrectCount' in data) || data.objCorrectCount == 0) &&
         data.answeredQIndex == -1 &&
         data.answerOption == -1 &&
         data.answerWords.size() == 0 &&
@@ -405,7 +410,9 @@ service cloud.firestore {
         data.locked == false &&
         data.lockedAt == 0 &&
         data.lockReason == '' &&
-        data.violationCount == 0;
+        data.violationCount == 0 &&
+        (!('isianResponses' in data) || data.isianResponses.size() == 0) &&
+        (!('isianOverrides' in data) || data.isianOverrides.size() == 0);
     }
 
     function isStudentDocUpdateAllowed(oldData, newData, nim) {
@@ -486,7 +493,7 @@ service cloud.firestore {
               'answeredCount', 'updatedAt'
             ])
           ) ||
-          // Tier 2B: Student finalizes & locks CBT exam submission once (only if unlocked)
+          // Tier 2B: Student finalizes & locks CBT exam submission once (only if unlocked; cannot set isianOverrides)
           (
             oldData.isBot == false &&
             oldData.submitted == false &&
@@ -496,7 +503,7 @@ service cloud.firestore {
             (roomPhase == 'QUESTION' || roomPhase == 'FINAL') &&
             newData.diff(oldData).affectedKeys().hasOnly([
               'answeredCount', 'submitted', 'submittedAt', 'correctCount',
-              'score', 'answerTimeLeft', 'updatedAt'
+              'objCorrectCount', 'score', 'answerTimeLeft', 'isianResponses', 'updatedAt'
             ])
           ) ||
           // Tier 2C: One-way student self-lock & answer reset upon minimize / screen-exit violation
@@ -528,15 +535,15 @@ service cloud.firestore {
               'submittedAt', 'updatedAt'
             ])
           ) ||
-          // Tier 1: Host authoritative scoring, bot progress, exam reset & unlocking locked student
+          // Tier 1: Host authoritative scoring, manual short-answer overrides, bot progress, exam reset & unlocking locked student
           (
             isVerifiedRoomHost(pin) &&
             newData.diff(oldData).affectedKeys().hasOnly([
               'score', 'lastDelta', 'lastBasePoints', 'lastStreakBonus',
-              'streak', 'correctCount', 'answeredQIndex', 'answerOption',
+              'streak', 'correctCount', 'objCorrectCount', 'answeredQIndex', 'answerOption',
               'answerWords', 'answerTimeLeft', 'answeredCount', 'submitted',
               'submittedAt', 'locked', 'lockedAt', 'lockReason', 'violationCount',
-              'updatedAt'
+              'isianResponses', 'isianOverrides', 'updatedAt'
             ])
           )
         );
@@ -722,9 +729,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'workspaceId', 'resultId', 'pin', 'nim', 'name', 'className',
-          'score', 'correctCount', 'answeredCount', 'totalQuestions', 'maxScore',
+          'score', 'correctCount', 'objCorrectCount', 'answeredCount', 'totalQuestions', 'maxScore',
           'submitted', 'submittedAt', 'answerTimeLeft', 'locked', 'violationCount',
-          'isBot', 'createdAt', 'updatedAt'
+          'isBot', 'isianResponses', 'isianOverrides', 'createdAt', 'updatedAt'
         ]) &&
         isValidShortId(data.id) &&
         data.id == entryId &&
@@ -738,6 +745,7 @@ service cloud.firestore {
         data.className is string && data.className.size() >= 0 && data.className.size() <= 60 &&
         (data.score is int || data.score is float) && data.score >= 0 && data.score <= 1000000 &&
         data.correctCount is int && data.correctCount >= 0 && data.correctCount <= 200 &&
+        (!('objCorrectCount' in data) || (data.objCorrectCount is int && data.objCorrectCount >= 0 && data.objCorrectCount <= 200)) &&
         data.answeredCount is int && data.answeredCount >= 0 && data.answeredCount <= 200 &&
         data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 200 &&
         (data.maxScore is int || data.maxScore is float) && data.maxScore >= 0 && data.maxScore <= 1000000 &&
@@ -747,6 +755,8 @@ service cloud.firestore {
         data.locked is bool &&
         data.violationCount is int && data.violationCount >= 0 && data.violationCount <= 100 &&
         data.isBot is bool &&
+        (!('isianResponses' in data) || (data.isianResponses is map && data.isianResponses.size() <= 60)) &&
+        (!('isianOverrides' in data) || (data.isianOverrides is map && data.isianOverrides.size() <= 60)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -1359,10 +1369,10 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/hostWorkspaces/$(workspaceId)/examResults/$(resultId)) &&
             isVerifiedWorkspaceHost(workspaceId) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'pin', 'nim', 'name', 'className', 'score', 'correctCount',
+              'pin', 'nim', 'name', 'className', 'score', 'correctCount', 'objCorrectCount',
               'answeredCount', 'totalQuestions', 'maxScore', 'submitted',
               'submittedAt', 'answerTimeLeft', 'locked', 'violationCount',
-              'isBot', 'updatedAt'
+              'isBot', 'isianResponses', 'isianOverrides', 'updatedAt'
             ]);
 
           allow delete: if isValidWorkspaceId(workspaceId) &&

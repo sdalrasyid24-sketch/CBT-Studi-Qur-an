@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#0f766e" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <title>Qur'anCBT — Aplikasi CBT Matakuliah Studi Qur'an</title>
-  <meta name="description" content="Aplikasi Computer-Based Test (CBT) Matakuliah Studi Qur'an berbasis web real-time" />
-  <meta property="og:title" content="Qur'anCBT — Aplikasi CBT Matakuliah Studi Qur'an" />
-  <meta property="og:description" content="Aplikasi Computer-Based Test (CBT) Matakuliah Studi Qur'an berbasis web real-time" />
+  <title>UAS Studi Qur'an — Sistem Ujian CBT</title>
+  <meta name="description" content="Aplikasi Computer-Based Test (CBT) UAS Matakuliah Studi Qur'an berbasis web real-time" />
+  <meta property="og:title" content="UAS Studi Qur'an — Sistem Ujian CBT" />
+  <meta property="og:description" content="Aplikasi Computer-Based Test (CBT) UAS Matakuliah Studi Qur'an berbasis web real-time" />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/png" href="/assets/aistudio/LOGO-UIN-SUSKA-RIAU_02e93901.png" />
 
@@ -118,6 +118,10 @@
   <!-- Modal Mengambang Tambah / Edit Soal CBT (Khusus Dosen) -->
   <div id="question-edit-modal" onclick="if (event.target === this) editorCloseForm()"
     class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"></div>
+
+  <!-- Modal Koreksi Manual Jawaban Isian Singkat (Khusus Dosen) -->
+  <div id="isian-review-modal" onclick="if (event.target === this) hostCloseIsianReview()"
+    class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"></div>
 
   <script>
     /* ============================================================================
@@ -2182,6 +2186,17 @@
         search: ''
       },
 
+      // Modal Koreksi Manual Jawaban Isian Singkat (Dosen)
+      isianReview: {
+        open: false,
+        source: 'live', // 'live' | 'archive'
+        resultId: '',
+        pin: '',
+        playerId: '',
+        filter: 'all', // 'all' | 'wrong_answered' | 'unanswered' | 'overridden'
+        saving: false
+      },
+
       // State Data Mahasiswa (NIM) yang Dikelola Dosen + Impor Excel
       students: {
         list: [],
@@ -2450,6 +2465,9 @@
         .toLowerCase()
         .normalize('NFKD')
         .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/ى/g, 'ي')
         .replace(/['’`‘´\-_.,;:!?()[\]{}"/\\]/g, ' ')
         .replace(/^(yaitu|adalah|disebut|bernama|ilmu|teori|ayat|surah)\s+/i, '')
         .replace(/\s+/g, ' ')
@@ -2492,12 +2510,13 @@
 
     function prepareQuestions(packId) {
       const pack = QUIZ_PACKS[packId] || QUIZ_PACKS.sq_pack1;
-      return pack.questions.map((item) => {
+      return pack.questions.map((item, idx) => {
         const qType = getQuestionType(item);
 
         if (qType === 'isian') {
           const accepted = Array.isArray(item.words) ? item.words.map(w => String(w).trim()).filter(Boolean) : [];
           return {
+            canonicalIndex: idx,
             type: 'isian',
             topic: item.topic || '',
             q: item.q,
@@ -2520,9 +2539,10 @@
                 [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
               }
               tries++;
-            } while (shuffled.every((w, idx) => w === correctOrder[idx]) && tries < 8);
+            } while (shuffled.every((w, idx2) => w === correctOrder[idx2]) && tries < 8);
           }
           return {
+            canonicalIndex: idx,
             type: 'arrange',
             topic: item.topic || '',
             q: item.q,
@@ -2536,6 +2556,7 @@
 
         if (qType === 'tf') {
           return {
+            canonicalIndex: idx,
             type: 'tf',
             topic: item.topic || '',
             q: item.q,
@@ -2550,6 +2571,7 @@
         const opts = Array.isArray(item.options) ? [...item.options] : [];
         const safeCorrect = Number(item.correct) >= 0 && Number(item.correct) < opts.length ? Number(item.correct) : 0;
         return {
+          canonicalIndex: idx,
           type: 'mcq',
           topic: item.topic || '',
           q: item.q,
@@ -2616,10 +2638,11 @@
       const positionalOptRegex = /(?:semua\s+(?:jawaban|pilihan|pernyataan)\s+(?:benar|salah)|[a-d]\s+dan\s+[a-d]\s+benar)/i;
 
       // 1. Salin seluruh soal agar data asli tidak termutasi
-      const cloned = rawQuestions.map((item) => {
+      const cloned = rawQuestions.map((item, idx) => {
         const qType = getQuestionType(item);
         const copy = {
           ...item,
+          canonicalIndex: typeof item.canonicalIndex === 'number' ? item.canonicalIndex : idx,
           type: qType,
           options: Array.isArray(item.options) ? [...item.options] : [],
           words: Array.isArray(item.words) ? [...item.words] : [],
@@ -2780,6 +2803,60 @@
       if (pct >= 75) return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
       if (pct >= 55) return 'bg-amber-50 text-amber-700 border border-amber-200';
       return 'bg-rose-50 text-rose-700 border border-rose-200';
+    }
+
+    function getIsianResponseCount(entry) {
+      if (!entry || !entry.isianResponses || typeof entry.isianResponses !== 'object') return 0;
+      return Object.keys(entry.isianResponses).length;
+    }
+
+    function getIsianOverrideCount(entry) {
+      if (!entry || !entry.isianOverrides || typeof entry.isianOverrides !== 'object') return 0;
+      return Object.keys(entry.isianOverrides).filter(k => typeof entry.isianOverrides[k] === 'boolean').length;
+    }
+
+    function recomputeIsianGradingStats(entry, objPoints, isianPoints) {
+      const responses = (entry && entry.isianResponses && typeof entry.isianResponses === 'object')
+        ? entry.isianResponses
+        : {};
+      const overrides = (entry && entry.isianOverrides && typeof entry.isianOverrides === 'object')
+        ? entry.isianOverrides
+        : {};
+      const keys = Object.keys(responses);
+      let isianTotal = keys.length;
+      let autoIsianCorrect = 0;
+      let isianCorrect = 0;
+      let overriddenCount = 0;
+
+      keys.forEach((k) => {
+        const item = responses[k];
+        if (!item) return;
+        const autoOk = Boolean(item.autoCorrect);
+        if (autoOk) autoIsianCorrect++;
+        const hasOv = typeof overrides[k] === 'boolean';
+        if (hasOv) overriddenCount++;
+        const effOk = hasOv ? overrides[k] : autoOk;
+        if (effOk) isianCorrect++;
+      });
+
+      const objCorrectCount = (entry && typeof entry.objCorrectCount === 'number' && Number.isFinite(entry.objCorrectCount) && entry.objCorrectCount >= 0)
+        ? Math.floor(entry.objCorrectCount)
+        : Math.max(0, (Math.floor(Number(entry && entry.correctCount) || 0)) - autoIsianCorrect);
+
+      const safeObjPts = sanitizePointWeight(objPoints, 1);
+      const safeIsianPts = sanitizePointWeight(isianPoints, 2.5);
+      const correctCount = objCorrectCount + isianCorrect;
+      const score = roundScore2Client(objCorrectCount * safeObjPts + isianCorrect * safeIsianPts);
+
+      return {
+        objCorrectCount,
+        isianTotal,
+        autoIsianCorrect,
+        isianCorrect,
+        overriddenCount,
+        correctCount,
+        score
+      };
     }
 
     function clearPodiumCeremonyTimers() {
@@ -3210,6 +3287,7 @@
             avatar: p.avatar || AVATARS[0],
             score: Number(p.score) || 0,
             correctCount: Number(p.correctCount) || 0,
+            objCorrectCount: typeof p.objCorrectCount === 'number' ? p.objCorrectCount : undefined,
             isBot: Boolean(p.isBot),
             answeredCount: Number(p.answeredCount) || 0,
             submitted: Boolean(p.submitted),
@@ -3217,7 +3295,9 @@
             locked: Boolean(p.locked),
             lockedAt: Number(p.lockedAt) || 0,
             lockReason: p.lockReason || '',
-            violationCount: Number(p.violationCount) || 0
+            violationCount: Number(p.violationCount) || 0,
+            isianResponses: (p.isianResponses && typeof p.isianResponses === 'object') ? p.isianResponses : {},
+            isianOverrides: (p.isianOverrides && typeof p.isianOverrides === 'object') ? p.isianOverrides : {}
           }))
         : [];
     }
@@ -3853,6 +3933,7 @@
             lastStreakBonus: roundScore2Client(cp.lastStreakBonus),
             streak: Number(cp.streak) || 0,
             correctCount: Number(cp.correctCount) || 0,
+            objCorrectCount: typeof cp.objCorrectCount === 'number' ? Math.max(0, Math.floor(cp.objCorrectCount)) : undefined,
             isBot: false,
             currentAnswer: null,
             answerTimeLeft: Number(cp.answerTimeLeft) || 0,
@@ -3862,7 +3943,9 @@
             locked: isLocked,
             lockedAt: Number(cp.lockedAt) || 0,
             lockReason: cp.lockReason || '',
-            violationCount: Number(cp.violationCount) || 0
+            violationCount: Number(cp.violationCount) || 0,
+            isianResponses: (cp.isianResponses && typeof cp.isianResponses === 'object') ? cp.isianResponses : {},
+            isianOverrides: (cp.isianOverrides && typeof cp.isianOverrides === 'object') ? cp.isianOverrides : {}
           };
           targetRoom.players.push(newEntry);
 
@@ -3941,12 +4024,44 @@
               existing.submitted = true;
               existing.submittedAt = Number(cp.submittedAt) || Date.now();
               existing.correctCount = Math.max(0, Number(cp.correctCount) || 0);
+              if (typeof cp.objCorrectCount === 'number') {
+                existing.objCorrectCount = Math.max(0, Math.floor(cp.objCorrectCount));
+              }
               existing.score = roundScore2Client(cp.score);
               existing.answerTimeLeft = Math.max(0, Number(cp.answerTimeLeft) || 0);
+              if (cp.isianResponses && typeof cp.isianResponses === 'object' && Object.keys(cp.isianResponses).length > 0) {
+                existing.isianResponses = cp.isianResponses;
+              }
+              if (cp.isianOverrides && typeof cp.isianOverrides === 'object') {
+                existing.isianOverrides = cp.isianOverrides;
+              }
               monitorChanged = true;
               newlySubmitted = true;
               SoundFX.join();
               showToast(`${existing.avatar.emoji} ${existing.name} telah mengumpulkan ujian (${targetSess.label || `PIN ${targetRoom.pin}`}) — Nilai: ${formatScoreNum(existing.score)}.`, 'success');
+            } else if (cp.submitted && existing.submitted) {
+              // Sinkronisasi koreksi isian manual lintas perangkat dosen
+              const nextScore = roundScore2Client(cp.score);
+              const nextCorrect = Math.max(0, Number(cp.correctCount) || 0);
+              const nextOverrides = (cp.isianOverrides && typeof cp.isianOverrides === 'object') ? cp.isianOverrides : {};
+              const prevOvSig = JSON.stringify(existing.isianOverrides || {});
+              const nextOvSig = JSON.stringify(nextOverrides);
+              if (
+                existing.score !== nextScore ||
+                existing.correctCount !== nextCorrect ||
+                prevOvSig !== nextOvSig
+              ) {
+                existing.score = nextScore;
+                existing.correctCount = nextCorrect;
+                if (typeof cp.objCorrectCount === 'number') {
+                  existing.objCorrectCount = Math.max(0, Math.floor(cp.objCorrectCount));
+                }
+                if (cp.isianResponses && typeof cp.isianResponses === 'object' && Object.keys(cp.isianResponses).length > 0) {
+                  existing.isianResponses = cp.isianResponses;
+                }
+                existing.isianOverrides = nextOverrides;
+                monitorChanged = true;
+              }
             }
           }
         }
@@ -4673,6 +4788,7 @@
           className: String(p.className || '').slice(0, 60),
           score: getPlayerDisplayScore(p, r),
           correctCount: Math.max(0, Math.floor(Number(p.correctCount) || 0)),
+          objCorrectCount: typeof p.objCorrectCount === 'number' ? Math.max(0, Math.floor(p.objCorrectCount)) : undefined,
           answeredCount: Math.max(0, Math.floor(Number(p.answeredCount) || 0)),
           totalQuestions,
           maxScore: scoring.maxScore,
@@ -4681,7 +4797,9 @@
           answerTimeLeft: Math.max(0, Math.floor(Number(p.answerTimeLeft) || 0)),
           locked: Boolean(p.locked && !p.submitted),
           violationCount: Math.max(0, Math.floor(Number(p.violationCount) || 0)),
-          isBot: Boolean(p.isBot)
+          isBot: Boolean(p.isBot),
+          isianResponses: (p.isianResponses && typeof p.isianResponses === 'object') ? p.isianResponses : {},
+          isianOverrides: (p.isianOverrides && typeof p.isianOverrides === 'object') ? p.isianOverrides : {}
         }))
         .sort((a, b) => (b.score - a.score) || (b.correctCount - a.correctCount) || a.name.localeCompare(b.name, 'id'));
 
@@ -7245,6 +7363,7 @@
         p.lastStreakBonus = 0;
         p.streak = 0;
         p.correctCount = 0;
+        p.objCorrectCount = 0;
         p.currentAnswer = null;
         p.answeredQIndex = -1;
         p.answerTimeLeft = 0;
@@ -7255,6 +7374,8 @@
         p.lockedAt = 0;
         p.lockReason = '';
         p.violationCount = 0;
+        p.isianResponses = {};
+        p.isianOverrides = {};
       });
       if (Array.isArray(App.hostViolationLog)) {
         App.hostViolationLog.forEach(item => {
@@ -7379,11 +7500,31 @@
         let botCorrect = 0;
         let botObjCorrect = 0;
         let botIsianCorrect = 0;
+        const botIsianResponses = {};
         for (let i = 0; i < totalQ; i++) {
-          if (Math.random() < (bot.skill || 0.74)) {
+          const qItem = targetRoom.questions[i];
+          const isOk = Math.random() < (bot.skill || 0.74);
+          if (getQuestionType(qItem) === 'isian') {
+            const cIdx = typeof qItem.canonicalIndex === 'number' ? qItem.canonicalIndex : i;
+            const accepted = Array.isArray(qItem.words) && qItem.words.length > 0 ? qItem.words : (qItem.correctOrder || []);
+            const sampleKey = accepted[0] || '';
+            const simAns = isOk
+              ? sampleKey
+              : (sampleKey ? `Istilah ${sampleKey} (penjelasan singkat)` : 'Jawaban uraian singkat');
+            botIsianResponses[`q_${cIdx}`] = {
+              qIndex: cIdx,
+              q: String(qItem.q || '').slice(0, 240),
+              keys: accepted.join(' | ').slice(0, 240),
+              answer: String(simAns).slice(0, 200),
+              autoCorrect: isOk
+            };
+            if (isOk) {
+              botCorrect++;
+              botIsianCorrect++;
+            }
+          } else if (isOk) {
             botCorrect++;
-            if (getQuestionType(targetRoom.questions[i]) === 'isian') botIsianCorrect++;
-            else botObjCorrect++;
+            botObjCorrect++;
           }
         }
 
@@ -7397,10 +7538,13 @@
             if (isFinalStep) {
               const nilai = roundScore2Client(botObjCorrect * roomScoring.objPoints + botIsianCorrect * roomScoring.isianPoints);
               bot.correctCount = botCorrect;
+              bot.objCorrectCount = botObjCorrect;
               bot.score = nilai;
               bot.answerTimeLeft = targetRoom.timeLeft;
               bot.submitted = true;
               bot.submittedAt = Date.now();
+              bot.isianResponses = botIsianResponses;
+              bot.isianOverrides = {};
               if (window.QuranCbtFirebase && window.QuranCbtFirebase.isLiveHostReady() && targetRoom.pin) {
                 window.QuranCbtFirebase.hostScorePlayer(targetRoom.pin, bot, totalQ - 1).catch(() => {});
               }
@@ -7444,6 +7588,13 @@
       const roomScoring = getRoomScoringConfig(targetRoom);
       player.answeredCount = Math.max(0, Math.min(totalQ, Math.floor(Number(payload.answeredCount) || 0)));
       player.correctCount = Math.max(0, Math.min(totalQ, Math.floor(Number(payload.correctCount) || 0)));
+      if (typeof payload.objCorrectCount === 'number') {
+        player.objCorrectCount = Math.max(0, Math.min(totalQ, Math.floor(payload.objCorrectCount)));
+      }
+      if (payload.isianResponses && typeof payload.isianResponses === 'object') {
+        player.isianResponses = payload.isianResponses;
+      }
+      player.isianOverrides = {};
       const incomingScore = Number(payload.score);
       player.score = Number.isFinite(incomingScore) && incomingScore >= 0
         ? roundScore2Client(incomingScore)
@@ -8205,7 +8356,7 @@
                   </label>
                   <input id="ed-isian-keys" type="text" required value="${escapeHtml(currentWordsStr)}" placeholder="Contoh: Asbab al-Nuzul | Asbabun Nuzul | Asbab an-Nuzul"
                     class="w-full py-3 px-4 rounded-2xl bg-slate-50 border-2 border-slate-200 text-slate-900 font-bold text-sm focus:outline-none focus:border-sky-600 focus:bg-white transition" />
-                  <p class="text-[11px] text-slate-500 mt-1">Jawaban pertama menjadi kunci utama yang tampil di pembahasan; variasi ejaan setelah tanda <code>|</code> otomatis diakui benar (tidak peka huruf besar/kecil atau tanda baca).</p>
+                  <p class="text-[11px] text-slate-500 mt-1">Jawaban pertama menjadi kunci utama di pembahasan; variasi setelah tanda <code>|</code> otomatis diakui benar (tidak peka huruf besar/kecil, tanda baca, maupun harakat Arab). Setelah mahasiswa mengumpulkan, Dosen tetap dapat mengoreksi/membenarkan jawaban isian secara manual bila relevan.</p>
                 </div>
               ` : activeType === 'arrange' ? `
                 <div>
@@ -8911,6 +9062,38 @@
           ) {
             forceKickPlayerToLanding('Anda dikeluarkan dari ruang tunggu oleh Dosen/Pengawas.');
             return;
+          }
+          if (App.me.submitted) {
+            const myCloud = cloudPlayers.find(p => p.id === App.me.id);
+            if (myCloud && myCloud.submitted) {
+              const nextScore = roundScore2Client(myCloud.score);
+              const nextCorrect = Math.max(0, Number(myCloud.correctCount) || 0);
+              const nextOverrides = (myCloud.isianOverrides && typeof myCloud.isianOverrides === 'object') ? myCloud.isianOverrides : {};
+              const prevOvSig = JSON.stringify((App.me.submittedStats && App.me.submittedStats.isianOverrides) || {});
+              const nextOvSig = JSON.stringify(nextOverrides);
+              const changed = !App.me.submittedStats ||
+                roundScore2Client(App.me.submittedStats.nilai) !== nextScore ||
+                Number(App.me.submittedStats.correctCount) !== nextCorrect ||
+                prevOvSig !== nextOvSig;
+              if (changed) {
+                const scoring = getRoomScoringConfig(App.room);
+                const stats = App.me.submittedStats || {};
+                const recomputed = recomputeIsianGradingStats(myCloud, scoring.objPoints, scoring.isianPoints);
+                App.me.submittedStats = {
+                  ...stats,
+                  correctCount: nextCorrect,
+                  objCorrect: typeof myCloud.objCorrectCount === 'number' ? myCloud.objCorrectCount : recomputed.objCorrectCount,
+                  isianCorrect: recomputed.isianTotal > 0 ? recomputed.isianCorrect : (stats.isianCorrect || 0),
+                  nilai: nextScore,
+                  score: nextScore,
+                  exactPoints: nextScore,
+                  isianOverrides: nextOverrides
+                };
+                if (App.screen === 'PLAYER_QUESTION') {
+                  render();
+                }
+              }
+            }
           }
           if (App.screen === 'PLAYER_LOBBY' || App.screen === 'PLAYER_FINAL') {
             render();
@@ -10067,18 +10250,36 @@
       let objCorrect = 0;
       let isianTotal = 0;
       let isianCorrect = 0;
+      const isianResponses = {};
 
       questions.forEach((qObj, idx) => {
         const isIsian = getQuestionType(qObj) === 'isian';
         if (isIsian) isianTotal++;
         else objTotal++;
-        if (isQuestionAnswered(idx)) {
+        const answered = isQuestionAnswered(idx);
+        const rawAns = App.me.answers[idx];
+        let isCorrect = false;
+        if (answered) {
           answeredCount++;
-          if (isAnswerCorrect(qObj, App.me.answers[idx])) {
+          isCorrect = isAnswerCorrect(qObj, rawAns);
+          if (isCorrect) {
             correctCount++;
             if (isIsian) isianCorrect++;
             else objCorrect++;
           }
+        }
+        if (isIsian) {
+          const cIdx = typeof qObj.canonicalIndex === 'number' ? qObj.canonicalIndex : idx;
+          const acceptedKeys = Array.isArray(qObj.words) && qObj.words.length > 0
+            ? qObj.words
+            : (Array.isArray(qObj.correctOrder) ? qObj.correctOrder : []);
+          isianResponses[`q_${cIdx}`] = {
+            qIndex: cIdx,
+            q: String(qObj.q || '').slice(0, 240),
+            keys: acceptedKeys.join(' | ').slice(0, 240),
+            answer: typeof rawAns === 'string' ? rawAns.trim().slice(0, 200) : '',
+            autoCorrect: Boolean(isCorrect)
+          };
         }
       });
 
@@ -10104,7 +10305,9 @@
         nilai,
         score: nilai,
         remainingSec,
-        submittedAt
+        submittedAt,
+        isianResponses,
+        isianOverrides: {}
       };
       saveStudentExamDraft();
 
@@ -10113,18 +10316,23 @@
       if (meObj) {
         meObj.answeredCount = answeredCount;
         meObj.correctCount = correctCount;
+        meObj.objCorrectCount = objCorrect;
         meObj.score = nilai;
         meObj.answerTimeLeft = remainingSec;
         meObj.submitted = true;
         meObj.submittedAt = submittedAt;
+        meObj.isianResponses = isianResponses;
+        meObj.isianOverrides = {};
       }
 
       const submitPayload = {
         answeredCount,
         correctCount,
+        objCorrectCount: objCorrect,
         score: nilai,
         answerTimeLeft: remainingSec,
-        submittedAt
+        submittedAt,
+        isianResponses
       };
 
       if (App.me.usingFirestore && window.QuranCbtFirebase) {
@@ -10141,8 +10349,8 @@
         SoundFX.correct();
         showToast(
           isAuto
-            ? `Waktu ujian habis! Jawaban Anda otomatis dikumpulkan (Nilai CBT: ${formatScoreNum(nilai)}/${formatScoreNum(maxScore)}).`
-            : `Ujian CBT berhasil dikumpulkan! Nilai Anda: ${formatScoreNum(nilai)}/${formatScoreNum(maxScore)}.`,
+            ? 'Waktu ujian habis! Jawaban Anda otomatis dikumpulkan dan tersimpan.'
+            : 'Ujian CBT berhasil dikumpulkan! Jawaban Anda telah tersimpan.',
           isAuto ? 'warn' : 'success'
         );
         render();
@@ -10524,7 +10732,7 @@
               </div>
             </div>
             <span class="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold flex items-center gap-1.5 shrink-0">
-              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span> LIVE
+              <span class="w-2 h-2 rounded-full bg-emerald-500"></span> LIVE
             </span>
           </div>
 
@@ -10782,6 +10990,63 @@
 
       const activeSess = isHostView ? getActiveHostSession() : null;
 
+      if (!isHostView) {
+        const myAnswered = myPlayer
+          ? Math.min(totalQ, Math.max(0, Number(myPlayer.answeredCount) || 0))
+          : (App.me.submittedStats ? Math.min(totalQ, Math.max(0, Number(App.me.submittedStats.answeredCount) || 0)) : getStudentAnsweredCount());
+        const unansweredFinal = Math.max(0, totalQ - myAnswered);
+        const studentNameDisplay = (myPlayer && myPlayer.name) || App.me.name || 'Peserta';
+        const studentNimDisplay = (myPlayer && myPlayer.nim) || App.me.nim || '';
+        const studentClassDisplay = (myPlayer && myPlayer.className) || App.me.className || '';
+
+        return `
+          <div class="w-full max-w-2xl mx-auto space-y-5 pb-14 animate-pop">
+            <div class="glass-card rounded-3xl p-6 sm:p-8 text-center space-y-5 border-2 border-emerald-300">
+              <div class="w-16 h-16 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-3xl mx-auto shadow-md">
+                ✓
+              </div>
+              <div class="space-y-1.5">
+                <p class="text-xs font-extrabold uppercase tracking-wider text-emerald-700">
+                  Evaluasi CBT Selesai · ${escapeHtml(packTitle)}
+                </p>
+                <h2 class="text-2xl sm:text-3xl font-black tracking-tight text-slate-900">
+                  Terima Kasih, ${escapeHtml(studentNameDisplay)}!
+                </h2>
+                <p class="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
+                  Sesi ujian CBT telah berakhir. Seluruh jawaban Anda telah tercatat dan diserahkan kepada Dosen/Pengawas untuk proses penilaian.
+                </p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-slate-200/80 tabular-nums text-left sm:text-center">
+                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
+                  <p class="text-[11px] font-bold text-slate-500">Peserta</p>
+                  <p class="text-sm font-black text-slate-900 mt-1 truncate">${escapeHtml(studentNameDisplay)}</p>
+                  ${studentNimDisplay ? `<p class="text-[11px] font-mono text-slate-500 mt-0.5">NIM ${escapeHtml(studentNimDisplay)}${studentClassDisplay ? ` · ${escapeHtml(studentClassDisplay)}` : ''}</p>` : ''}
+                </div>
+                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
+                  <p class="text-[11px] font-bold text-slate-500">Soal Terjawab</p>
+                  <p class="text-2xl font-black text-slate-900 mt-1">${myAnswered}<span class="text-sm font-bold text-slate-400">/${totalQ}</span></p>
+                </div>
+                <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5">
+                  <p class="text-[11px] font-bold text-emerald-700">Status Pengumpulan</p>
+                  <p class="text-lg font-black text-emerald-800 mt-1">Tersimpan ✓</p>
+                </div>
+              </div>
+
+              ${unansweredFinal > 0 ? `
+                <p class="text-xs text-slate-500">Catatan: ${unansweredFinal} soal tidak terjawab hingga sesi berakhir.</p>
+              ` : ''}
+
+              <div class="pt-2">
+                <button type="button" onclick="confirmGoHome()" class="btn-3d px-6 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-black shadow-[0_4px_0_#115e59] transition">
+                  Kembali ke Beranda
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
       return `
         <div class="w-full max-w-5xl mx-auto space-y-6 pb-14 animate-pop">
           ${isHostView ? renderHostSessionBarHTML() : ''}
@@ -10893,7 +11158,7 @@
                     <th class="py-2.5 px-2 sm:px-3 text-center">Terjawab</th>
                     <th class="py-2.5 px-2 sm:px-3 text-center">Benar</th>
                     <th class="py-2.5 px-2 sm:px-3 text-center">Nilai CBT</th>
-                    <th class="py-2.5 px-2 sm:px-3 text-right">Status</th>
+                    <th class="py-2.5 px-2 sm:px-3 text-right">${isHostView ? 'Aksi &amp; Status' : 'Status'}</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-xs sm:text-sm tabular-nums">
@@ -10902,6 +11167,8 @@
                     const acc = getPlayerDisplayScore(p, App.room);
                     const answered = Math.min(totalQ, Math.max(0, Number(p.answeredCount) || 0));
                     const rankBadge = idx === 0 ? '🥇 1' : idx === 1 ? '🥈 2' : idx === 2 ? '🥉 3' : `#${idx + 1}`;
+                    const ovCount = getIsianOverrideCount(p);
+                    const hasIsian = getIsianResponseCount(p) > 0 || scoring.isianCount > 0;
                     return `
                       <tr class="${isMe ? 'bg-teal-50/80' : 'hover:bg-slate-50'} transition">
                         <td class="py-3 px-2 sm:px-3 font-black whitespace-nowrap ${idx < 3 ? 'text-sm sm:text-base text-amber-600' : 'text-slate-500'}">${rankBadge}</td>
@@ -10922,9 +11189,18 @@
                           </span>
                         </td>
                         <td class="py-3 px-2 sm:px-3 text-right whitespace-nowrap">
-                          ${p.submitted
-                            ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">Selesai</span>'
-                            : '<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold">Belum Kumpul</span>'}
+                          <div class="inline-flex items-center justify-end gap-1.5">
+                            ${isHostView && p.submitted && hasIsian ? `
+                              <button type="button" onclick="hostOpenIsianReview('live', '${escapeHtml(p.id)}')"
+                                class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition ${ovCount > 0 ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300' : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'}"
+                                title="Periksa & koreksi manual jawaban isian mahasiswa ini">
+                                ✏️ Koreksi Isian${ovCount > 0 ? ` (${ovCount})` : ''}
+                              </button>
+                            ` : ''}
+                            ${p.submitted
+                              ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">Selesai</span>'
+                              : '<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold">Belum Kumpul</span>'}
+                          </div>
                         </td>
                       </tr>
                     `;
@@ -11321,6 +11597,498 @@
       updateHostBlockedHeaderBadge();
       renderStudentEditModal();
       renderQuestionEditModal();
+      renderIsianReviewModal();
+    }
+
+    /* ---------- KOREKSI MANUAL JAWABAN ISIAN SINGKAT (KHUSUS DOSEN) ---------- */
+    function getIsianReviewContext() {
+      const st = App.isianReview;
+      if (!st || !st.open) return null;
+
+      let liveSess = null;
+      let livePlayer = null;
+      let archiveSummary = null;
+      let archiveEntries = [];
+      let archiveEntry = null;
+      let targetList = [];
+      let entry = null;
+      let objPoints = 1;
+      let isianPoints = 2.5;
+      let maxScore = 100;
+      let sessionLabel = 'Sesi Ujian';
+      let pin = '';
+      let resultId = '';
+
+      if (st.source === 'archive') {
+        resultId = String(st.resultId || '');
+        archiveSummary = (App.examResults && Array.isArray(App.examResults.list))
+          ? App.examResults.list.find(r => r && r.id === resultId) || null
+          : null;
+        archiveEntries = (App.examResults && App.examResults.entriesById && Array.isArray(App.examResults.entriesById[resultId]))
+          ? App.examResults.entriesById[resultId]
+          : [];
+        archiveEntry = archiveEntries.find(e => e && e.id === st.playerId) || null;
+        entry = archiveEntry;
+        targetList = archiveEntries.filter(e => e && (e.submitted || getIsianResponseCount(e) > 0));
+
+        if (archiveSummary) {
+          objPoints = sanitizePointWeight(archiveSummary.objPoints, 1);
+          isianPoints = sanitizePointWeight(archiveSummary.isianPoints, 2.5);
+          maxScore = roundScore2Client(archiveSummary.maxScore || 100) || 100;
+          sessionLabel = archiveSummary.sessionLabel || 'Arsip Ujian';
+          pin = String(archiveSummary.pin || '');
+        }
+        // Hubungkan juga dengan sesi live jika masih terbuka dengan PIN yang sama
+        if (pin) {
+          liveSess = getHostSessionByPin(pin);
+          if (liveSess && liveSess.room && Array.isArray(liveSess.room.players)) {
+            livePlayer = liveSess.room.players.find(p => p && (p.id === st.playerId || (entry && entry.nim && p.nim === entry.nim))) || null;
+          }
+        }
+      } else {
+        liveSess = (st.pin ? getHostSessionByPin(st.pin) : null) || getActiveHostSession();
+        const targetRoom = (liveSess && liveSess.room) ? liveSess.room : App.room;
+        const scoring = getRoomScoringConfig(targetRoom);
+        objPoints = scoring.objPoints;
+        isianPoints = scoring.isianPoints;
+        maxScore = scoring.maxScore;
+        sessionLabel = (liveSess && liveSess.label) || 'Sesi Aktif';
+        pin = String((targetRoom && targetRoom.pin) || '');
+        const sortedLive = getSortedPlayers(targetRoom.players || []);
+        targetList = sortedLive.filter(p => p && (p.submitted || getIsianResponseCount(p) > 0));
+        livePlayer = (targetRoom.players || []).find(p => p && p.id === st.playerId) || null;
+        entry = livePlayer;
+
+        // Hubungkan juga dengan arsip permanen jika sudah tersimpan di cache
+        if (liveSess) {
+          resultId = getSessionExamResultId(liveSess);
+          archiveSummary = (App.examResults && Array.isArray(App.examResults.list))
+            ? App.examResults.list.find(r => r && r.id === resultId) || null
+            : null;
+          archiveEntries = (App.examResults && App.examResults.entriesById && Array.isArray(App.examResults.entriesById[resultId]))
+            ? App.examResults.entriesById[resultId]
+            : [];
+          archiveEntry = archiveEntries.find(e => e && (e.id === st.playerId || (entry && entry.nim && e.nim === entry.nim))) || null;
+        }
+      }
+
+      if (!entry) return null;
+      return {
+        source: st.source,
+        entry,
+        targetList,
+        objPoints,
+        isianPoints,
+        maxScore,
+        sessionLabel,
+        pin,
+        resultId,
+        liveSess,
+        livePlayer,
+        archiveSummary,
+        archiveEntries,
+        archiveEntry
+      };
+    }
+
+    function hostOpenIsianReview(source, playerId, resultId = '') {
+      if (App.role !== 'HOST') return;
+      const activeSess = getActiveHostSession();
+      App.isianReview = {
+        open: true,
+        source: source === 'archive' ? 'archive' : 'live',
+        resultId: String(resultId || ''),
+        pin: source === 'archive' ? '' : String((activeSess && activeSess.room && activeSess.room.pin) || App.room.pin || ''),
+        playerId: String(playerId || ''),
+        filter: 'all',
+        saving: false
+      };
+      renderIsianReviewModal();
+    }
+
+    function hostCloseIsianReview() {
+      if (!App.isianReview) return;
+      App.isianReview.open = false;
+      const container = document.getElementById('isian-review-modal');
+      if (container) {
+        container.classList.add('hidden');
+        container.innerHTML = '';
+      }
+    }
+
+    function hostSetIsianReviewFilter(filterKey) {
+      if (!App.isianReview || !App.isianReview.open) return;
+      App.isianReview.filter = filterKey || 'all';
+      renderIsianReviewModal();
+    }
+
+    function hostNavigateIsianReview(delta) {
+      const ctx = getIsianReviewContext();
+      if (!ctx || !Array.isArray(ctx.targetList) || ctx.targetList.length <= 1) return;
+      const curIdx = ctx.targetList.findIndex(item => item && item.id === App.isianReview.playerId);
+      if (curIdx < 0) return;
+      const nextIdx = (curIdx + delta + ctx.targetList.length) % ctx.targetList.length;
+      const nextItem = ctx.targetList[nextIdx];
+      if (!nextItem) return;
+      App.isianReview.playerId = nextItem.id;
+      renderIsianReviewModal();
+    }
+
+    function applyIsianOverridesToContext(ctx, nextOverrides) {
+      const stats = recomputeIsianGradingStats(
+        { ...ctx.entry, isianOverrides: nextOverrides },
+        ctx.objPoints,
+        ctx.isianPoints
+      );
+
+      // 1. Mutasi entri utama
+      ctx.entry.isianOverrides = { ...nextOverrides };
+      ctx.entry.objCorrectCount = stats.objCorrectCount;
+      ctx.entry.correctCount = stats.correctCount;
+      ctx.entry.score = stats.score;
+
+      // 2. Sinkronkan ke live player jika terhubung
+      if (ctx.livePlayer && ctx.livePlayer !== ctx.entry) {
+        ctx.livePlayer.isianOverrides = { ...nextOverrides };
+        ctx.livePlayer.objCorrectCount = stats.objCorrectCount;
+        ctx.livePlayer.correctCount = stats.correctCount;
+        ctx.livePlayer.score = stats.score;
+      }
+
+      // 3. Sinkronkan ke arsip riwayat nilai jika terhubung
+      let nextAvg = 0;
+      let nextHigh = 0;
+      if (ctx.archiveEntry && ctx.archiveEntry !== ctx.entry) {
+        ctx.archiveEntry.isianOverrides = { ...nextOverrides };
+        ctx.archiveEntry.objCorrectCount = stats.objCorrectCount;
+        ctx.archiveEntry.correctCount = stats.correctCount;
+        ctx.archiveEntry.score = stats.score;
+      }
+      if (ctx.archiveSummary && Array.isArray(ctx.archiveEntries) && ctx.archiveEntries.length > 0) {
+        ctx.archiveEntries.sort((a, b) => (b.score - a.score) || (b.correctCount - a.correctCount) || String(a.name || '').localeCompare(String(b.name || ''), 'id'));
+        const scoreVals = ctx.archiveEntries.map(e => roundScore2Client(e.score));
+        nextHigh = scoreVals.length > 0 ? Math.max(...scoreVals) : 0;
+        nextAvg = scoreVals.length > 0
+          ? roundScore2Client(scoreVals.reduce((acc, v) => acc + v, 0) / scoreVals.length)
+          : 0;
+        ctx.archiveSummary.highestScore = nextHigh;
+        ctx.archiveSummary.averageScore = nextAvg;
+      }
+
+      // 4. Refresh UI secara instan (modal + layar belakang)
+      if (App.screen === 'HOST_QUESTION') {
+        updateHostMonitorUI();
+        renderIsianReviewModal();
+      } else {
+        render();
+      }
+
+      // 5. Persist ke Firestore (liveRooms & permanent hostWorkspaces/examResults)
+      const fb = window.QuranCbtFirebase;
+      const syncTasks = [];
+      if (ctx.liveSess && ctx.livePlayer && ctx.liveSess.room && ctx.liveSess.room.pin) {
+        broadcastEvent('ROOM_SYNC', ctx.liveSess.room);
+        if (fb && fb.isLiveHostReady()) {
+          syncTasks.push(
+            fb.hostUpdateLivePlayerIsianGrading(ctx.liveSess.room.pin, ctx.livePlayer.id, {
+              score: stats.score,
+              correctCount: stats.correctCount,
+              objCorrectCount: stats.objCorrectCount,
+              isianOverrides: nextOverrides
+            })
+          );
+        }
+        // Jika arsip permanen belum dimuat/ada di cache, pastikan langsung terarsip dengan nilai & koreksi terbaru
+        if (!ctx.archiveSummary || !ctx.archiveEntry) {
+          archiveSessionExamResultToCloud(ctx.liveSess, { immediate: true });
+        }
+      }
+      if (ctx.archiveSummary && ctx.archiveEntry && fb && typeof fb.hostUpdateExamResultEntryGrading === 'function' && fb.hasHostWorkspace()) {
+        syncTasks.push(
+          fb.hostUpdateExamResultEntryGrading(ctx.archiveSummary.id, ctx.archiveEntry.id, {
+            score: stats.score,
+            correctCount: stats.correctCount,
+            objCorrectCount: stats.objCorrectCount,
+            isianOverrides: nextOverrides,
+            averageScore: nextAvg,
+            highestScore: nextHigh
+          })
+        );
+      }
+
+      if (syncTasks.length > 0) {
+        Promise.all(syncTasks).catch((err) => {
+          console.warn('Peringatan sinkronisasi koreksi isian ke cloud:', err);
+        });
+      }
+
+      return stats;
+    }
+
+    function hostSetIsianOverride(qKey, overrideVal) {
+      const ctx = getIsianReviewContext();
+      if (!ctx || !qKey) return;
+      const nextOverrides = { ...(ctx.entry.isianOverrides || {}) };
+      if (overrideVal === true || overrideVal === false) {
+        nextOverrides[qKey] = overrideVal;
+      } else {
+        delete nextOverrides[qKey];
+      }
+      const stats = applyIsianOverridesToContext(ctx, nextOverrides);
+      const actionText = overrideVal === true
+        ? 'dibenarkan (+' + formatScoreNum(ctx.isianPoints) + ')'
+        : overrideVal === false
+          ? 'disalahkan (0)'
+          : 'dikembalikan ke auto-nilai';
+      showToast(`Jawaban isian ${actionText}. Nilai ${ctx.entry.name}: ${formatScoreNum(stats.score)}/${formatScoreNum(ctx.maxScore)}.`, 'success');
+    }
+
+    function hostResetAllIsianOverridesForStudent() {
+      const ctx = getIsianReviewContext();
+      if (!ctx) return;
+      const stats = applyIsianOverridesToContext(ctx, {});
+      showToast(`Seluruh koreksi manual ${ctx.entry.name} dikembalikan ke auto-nilai (${formatScoreNum(stats.score)}/${formatScoreNum(ctx.maxScore)}).`, 'info');
+    }
+
+    function renderIsianReviewModal() {
+      const container = document.getElementById('isian-review-modal');
+      if (!container) return;
+      if (!App.isianReview || !App.isianReview.open || App.role !== 'HOST') {
+        container.classList.add('hidden');
+        container.innerHTML = '';
+        return;
+      }
+
+      const ctx = getIsianReviewContext();
+      if (!ctx) {
+        App.isianReview.open = false;
+        container.classList.add('hidden');
+        container.innerHTML = '';
+        return;
+      }
+
+      const entry = ctx.entry;
+      const responses = (entry.isianResponses && typeof entry.isianResponses === 'object') ? entry.isianResponses : {};
+      const overrides = (entry.isianOverrides && typeof entry.isianOverrides === 'object') ? entry.isianOverrides : {};
+      const stats = recomputeIsianGradingStats(entry, ctx.objPoints, ctx.isianPoints);
+
+      const allItems = Object.entries(responses)
+        .map(([qKey, item]) => ({
+          qKey,
+          qIndex: Number(item && item.qIndex) || 0,
+          q: String((item && item.q) || ''),
+          keys: String((item && item.keys) || ''),
+          answer: String((item && item.answer) || '').trim(),
+          autoCorrect: Boolean(item && item.autoCorrect),
+          hasOverride: typeof overrides[qKey] === 'boolean',
+          overrideVal: typeof overrides[qKey] === 'boolean' ? overrides[qKey] : null,
+          effectiveCorrect: typeof overrides[qKey] === 'boolean' ? overrides[qKey] : Boolean(item && item.autoCorrect)
+        }))
+        .sort((a, b) => a.qIndex - b.qIndex);
+
+      const countAll = allItems.length;
+      const countWrongAnswered = allItems.filter(it => !it.autoCorrect && it.answer.length > 0).length;
+      const countUnanswered = allItems.filter(it => it.answer.length === 0).length;
+      const countOverridden = allItems.filter(it => it.hasOverride).length;
+
+      const activeFilter = App.isianReview.filter || 'all';
+      const filteredItems = allItems.filter(it => {
+        if (activeFilter === 'wrong_answered') return !it.autoCorrect && it.answer.length > 0;
+        if (activeFilter === 'unanswered') return it.answer.length === 0;
+        if (activeFilter === 'overridden') return it.hasOverride;
+        return true;
+      });
+
+      const studentIdx = ctx.targetList.findIndex(item => item && item.id === entry.id);
+      const totalStudents = ctx.targetList.length;
+
+      container.classList.remove('hidden');
+      container.innerHTML = `
+        <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-pop">
+          <!-- Header Modal -->
+          <div class="px-5 sm:px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/80 shrink-0">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 text-[11px] font-extrabold">Koreksi Isian Dosen</span>
+                <span class="text-xs font-semibold text-slate-500 truncate">${escapeHtml(ctx.sessionLabel)}${ctx.pin ? ` · PIN ${escapeHtml(ctx.pin)}` : ''}</span>
+              </div>
+              <h3 class="text-lg sm:text-xl font-black text-slate-900 truncate mt-1">
+                ${escapeHtml(entry.name || 'Mahasiswa')}
+              </h3>
+              <p class="text-xs text-slate-500 font-mono truncate">
+                ${entry.nim ? `NIM ${escapeHtml(entry.nim)}` : 'Peserta'}${entry.className ? ` · ${escapeHtml(entry.className)}` : ''}
+              </p>
+            </div>
+
+            <div class="flex items-center gap-2 shrink-0">
+              ${totalStudents > 1 ? `
+                <div class="inline-flex items-center rounded-xl border border-slate-200 bg-white overflow-hidden">
+                  <button type="button" onclick="hostNavigateIsianReview(-1)" class="px-3 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition" title="Mahasiswa Sebelumnya">
+                    ‹
+                  </button>
+                  <span class="px-2.5 py-2 text-[11px] font-bold text-slate-600 border-x border-slate-200 tabular-nums">
+                    ${studentIdx >= 0 ? studentIdx + 1 : 1} / ${totalStudents}
+                  </span>
+                  <button type="button" onclick="hostNavigateIsianReview(1)" class="px-3 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-100 transition" title="Mahasiswa Berikutnya">
+                    ›
+                  </button>
+                </div>
+              ` : ''}
+              <button type="button" onclick="hostCloseIsianReview()" class="w-9 h-9 rounded-xl bg-slate-200/80 hover:bg-slate-300 text-slate-700 font-black text-sm flex items-center justify-center transition" aria-label="Tutup">
+                ✕
+              </button>
+            </div>
+          </div>
+
+          <!-- Ringkasan Skor Real-Time (Unboxed Hairline Strip) -->
+          <div class="px-5 sm:px-6 py-3.5 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-4 shrink-0 tabular-nums">
+            <div class="flex flex-wrap items-center gap-5">
+              <div>
+                <p class="text-[11px] font-semibold text-slate-500">Nilai Akhir CBT</p>
+                <p class="text-2xl font-black text-teal-800 leading-tight">
+                  ${formatScoreNum(stats.score)} <span class="text-xs font-bold text-slate-400">/ ${formatScoreNum(ctx.maxScore)}</span>
+                </p>
+              </div>
+              <div class="h-8 w-px bg-slate-200 hidden sm:block"></div>
+              <div>
+                <p class="text-[11px] font-semibold text-slate-500">Objektif (Auto)</p>
+                <p class="text-sm font-extrabold text-slate-800">${stats.objCorrectCount} benar <span class="text-slate-400 font-semibold">(×${formatScoreNum(ctx.objPoints)})</span></p>
+              </div>
+              <div>
+                <p class="text-[11px] font-semibold text-slate-500">Isian (Auto + Koreksi)</p>
+                <p class="text-sm font-extrabold text-sky-800">
+                  ${stats.isianCorrect}/${stats.isianTotal} benar <span class="text-slate-400 font-semibold">(×${formatScoreNum(ctx.isianPoints)})</span>
+                  ${stats.overriddenCount > 0 ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold">${stats.overriddenCount} dikoreksi</span>` : ''}
+                </p>
+              </div>
+            </div>
+
+            ${stats.overriddenCount > 0 ? `
+              <button type="button" onclick="hostResetAllIsianOverridesForStudent()"
+                class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition">
+                ↺ Reset Semua ke Auto
+              </button>
+            ` : ''}
+          </div>
+
+          <!-- Filter Bar -->
+          ${countAll > 0 ? `
+            <div class="px-5 sm:px-6 py-2.5 border-b border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${[
+                  { id: 'all', label: `Semua (${countAll})` },
+                  { id: 'wrong_answered', label: `Salah Auto & Terisi (${countWrongAnswered})` },
+                  { id: 'unanswered', label: `Kosong (${countUnanswered})` },
+                  { id: 'overridden', label: `Dikoreksi Dosen (${countOverridden})` }
+                ].map(tab => `
+                  <button type="button" onclick="hostSetIsianReviewFilter('${tab.id}')"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold transition ${activeFilter === tab.id ? 'bg-teal-700 text-white shadow-xs' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'}">
+                    ${tab.label}
+                  </button>
+                `).join('')}
+              </div>
+              <span class="text-[11px] font-semibold text-slate-500">Perubahan nilai langsung tersimpan ke database</span>
+            </div>
+          ` : ''}
+
+          <!-- Daftar Jawaban Isian Mahasiswa -->
+          <div class="p-5 sm:p-6 overflow-y-auto space-y-3.5 flex-1 bg-slate-50/40">
+            ${countAll === 0 ? `
+              <div class="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+                <p class="text-2xl">📝</p>
+                <h4 class="text-base font-extrabold text-slate-900">Belum Ada Transkrip Jawaban Isian</h4>
+                <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+                  Arsip ujian lama ini belum menyimpan teks jawaban isian per soal, atau paket soal tidak memiliki soal bertipe isian singkat. Pengumpulan ujian berikutnya akan otomatis merekam seluruh jawaban isian untuk dikoreksi di sini.
+                </p>
+              </div>
+            ` : filteredItems.length === 0 ? `
+              <div class="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+                <p class="text-sm font-bold text-slate-700">Tidak ada soal isian pada filter ini.</p>
+                <button type="button" onclick="hostSetIsianReviewFilter('all')" class="px-3.5 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-extrabold transition">
+                  Tampilkan Semua Soal Isian
+                </button>
+              </div>
+            ` : filteredItems.map((it) => {
+              const borderCls = it.hasOverride
+                ? (it.effectiveCorrect ? 'border-emerald-400 bg-emerald-50/30' : 'border-rose-300 bg-rose-50/30')
+                : (it.effectiveCorrect ? 'border-emerald-200 bg-white' : 'border-slate-200 bg-white');
+              const statusBadge = it.hasOverride
+                ? (it.effectiveCorrect
+                    ? '<span class="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-extrabold">✓ Dibenarkan Dosen</span>'
+                    : '<span class="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px] font-extrabold">✕ Disalahkan Dosen</span>')
+                : (it.autoCorrect
+                    ? '<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">Auto: Benar</span>'
+                    : (it.answer
+                        ? '<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-extrabold">Auto: Salah (Perlu Cek)</span>'
+                        : '<span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px] font-bold">Auto: Kosong</span>'));
+
+              const keyChips = it.keys
+                ? it.keys.split('|').map(k => k.trim()).filter(Boolean)
+                : [];
+
+              return `
+                <div class="rounded-2xl border-2 ${borderCls} p-4 sm:p-5 space-y-3 shadow-xs transition">
+                  <div class="flex flex-wrap items-start justify-between gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black tabular-nums">Soal #${it.qIndex + 1}</span>
+                      ${statusBadge}
+                      ${it.hasOverride ? `<span class="text-[11px] font-semibold text-slate-400">(Auto awal: ${it.autoCorrect ? 'Benar' : 'Salah'})</span>` : ''}
+                    </div>
+                    <span class="text-xs font-black tabular-nums ${it.effectiveCorrect ? 'text-emerald-700' : 'text-slate-400'}">
+                      ${it.effectiveCorrect ? `+${formatScoreNum(ctx.isianPoints)} poin` : '0 poin'}
+                    </span>
+                  </div>
+
+                  <p class="text-sm font-bold text-slate-900 leading-relaxed">${escapeHtml(it.q || 'Pertanyaan isian singkat')}</p>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div class="rounded-xl bg-slate-50 border border-slate-200/90 p-3 space-y-1">
+                      <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">Jawaban Mahasiswa</p>
+                      ${it.answer
+                        ? `<p class="text-sm sm:text-base font-extrabold ${it.effectiveCorrect ? 'text-emerald-900' : 'text-slate-900'} ${/[\u0600-\u06FF]/.test(it.answer) ? 'arabic-text text-xl' : ''} break-words">${escapeHtml(it.answer)}</p>`
+                        : `<p class="text-xs italic text-slate-400">Tidak dijawab / dikosongkan</p>`}
+                    </div>
+                    <div class="rounded-xl bg-teal-50/50 border border-teal-200/70 p-3 space-y-1">
+                      <p class="text-[10px] font-extrabold uppercase tracking-wider text-teal-700">Kunci &amp; Variasi Auto-Nilai</p>
+                      <div class="flex flex-wrap gap-1.5">
+                        ${keyChips.length > 0
+                          ? keyChips.map(kc => `<span class="px-2 py-0.5 rounded-md bg-white border border-teal-200 text-teal-900 text-xs font-bold ${/[\u0600-\u06FF]/.test(kc) ? 'arabic-text text-base' : ''}">${escapeHtml(kc)}</span>`).join('')
+                          : '<span class="text-xs text-slate-500">-</span>'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Tombol Aksi Koreksi Dosen -->
+                  <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200/70">
+                    <button type="button" onclick="hostSetIsianOverride('${escapeHtml(it.qKey)}', true)"
+                      class="min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition ${it.overrideVal === true ? 'bg-emerald-600 border-emerald-700 text-white shadow-xs' : 'bg-white hover:bg-emerald-50 border-emerald-300 text-emerald-800'}">
+                      ✓ Benarkan (+${formatScoreNum(ctx.isianPoints)})
+                    </button>
+                    <button type="button" onclick="hostSetIsianOverride('${escapeHtml(it.qKey)}', false)"
+                      class="min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold border transition ${it.overrideVal === false ? 'bg-rose-600 border-rose-700 text-white shadow-xs' : 'bg-white hover:bg-rose-50 border-rose-300 text-rose-700'}">
+                      ✕ Salahkan (0)
+                    </button>
+                    <button type="button" onclick="hostSetIsianOverride('${escapeHtml(it.qKey)}', null)"
+                      class="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold border transition ${!it.hasOverride ? 'bg-slate-800 border-slate-900 text-white shadow-xs' : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'}">
+                      ↺ Ikut Auto (${it.autoCorrect ? 'Benar' : 'Salah'})
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Footer Modal -->
+          <div class="px-5 sm:px-6 py-3.5 border-t border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
+            <p class="text-xs text-slate-500">
+              Tips: Gunakan filter <strong>Salah Auto &amp; Terisi</strong> untuk mempercepat pengecekan jawaban relevan mahasiswa.
+            </p>
+            <button type="button" onclick="hostCloseIsianReview()" class="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-extrabold transition shrink-0">
+              Selesai
+            </button>
+          </div>
+        </div>
+      `;
     }
 
     /* ---------- LAYAR 0: TAMPILAN AWAL SIMPEL (JUDUL + MENU LOGIN NIM / DOSEN) ---------- */
@@ -12406,6 +13174,8 @@
         const rankBadge = displayRank === 0 ? '🥇 1' : displayRank === 1 ? '🥈 2' : displayRank === 2 ? '🥉 3' : `#${displayRank + 1}`;
         const scoreVal = roundScore2Client(e.score);
         const ans = Math.min(totalQ, Math.max(0, Number(e.answeredCount) || 0));
+        const ovCount = getIsianOverrideCount(e);
+        const canGradeIsian = Boolean(e.submitted || getIsianResponseCount(e) > 0);
         return `
           <tr class="hover:bg-slate-50 transition">
             <td class="py-3 px-2 sm:px-3 font-black whitespace-nowrap ${displayRank < 3 ? 'text-sm text-amber-600' : 'text-slate-500'}">${rankBadge}</td>
@@ -12423,11 +13193,20 @@
               </span>
             </td>
             <td class="py-3 px-2 sm:px-3 text-right whitespace-nowrap">
-              ${e.submitted
-                ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">Selesai</span>'
-                : e.locked
-                  ? '<span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold">Terkunci</span>'
-                  : '<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold">Belum Kumpul</span>'}
+              <div class="inline-flex items-center justify-end gap-1.5">
+                ${canGradeIsian ? `
+                  <button type="button" onclick="hostOpenIsianReview('archive', '${escapeHtml(e.id)}', '${escapeHtml(summary.id)}')"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition ${ovCount > 0 ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300' : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'}"
+                    title="Periksa & koreksi manual jawaban isian mahasiswa ini">
+                    ✏️ Koreksi Isian${ovCount > 0 ? ` (${ovCount})` : ''}
+                  </button>
+                ` : ''}
+                ${e.submitted
+                  ? '<span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">Selesai</span>'
+                  : e.locked
+                    ? '<span class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-extrabold">Terkunci</span>'
+                    : '<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold">Belum Kumpul</span>'}
+              </div>
             </td>
           </tr>
         `;
@@ -12605,7 +13384,7 @@
                             <th class="py-2.5 px-2 sm:px-3 text-center">Terjawab</th>
                             <th class="py-2.5 px-2 sm:px-3 text-center">Benar</th>
                             <th class="py-2.5 px-2 sm:px-3 text-center">Nilai CBT</th>
-                            <th class="py-2.5 px-2 sm:px-3 text-right">Status</th>
+                            <th class="py-2.5 px-2 sm:px-3 text-right">Aksi &amp; Status</th>
                           </tr>
                         </thead>
                         <tbody id="host-results-table-body" class="divide-y divide-slate-100 text-xs sm:text-sm tabular-nums">
@@ -13109,7 +13888,16 @@
                     🔓 Reset Akun
                   </button>`
                 : p.submitted
-                  ? `<span class="inline-block min-w-[44px] text-center px-2.5 py-1 rounded-lg font-black text-xs ${getScoreBadgeClasses(nilai, scoring.maxScore)}">${formatScoreNum(nilai)}</span>`
+                  ? `<div class="inline-flex items-center justify-end gap-1.5">
+                      ${getIsianResponseCount(p) > 0 || scoring.isianCount > 0 ? `
+                        <button type="button" onclick="hostOpenIsianReview('live', '${escapeHtml(p.id)}')"
+                          class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition ${getIsianOverrideCount(p) > 0 ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300' : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'}"
+                          title="Koreksi manual jawaban isian">
+                          ✏️ Koreksi${getIsianOverrideCount(p) > 0 ? ` (${getIsianOverrideCount(p)})` : ''}
+                        </button>
+                      ` : ''}
+                      <span class="inline-block min-w-[44px] text-center px-2.5 py-1 rounded-lg font-black text-xs ${getScoreBadgeClasses(nilai, scoring.maxScore)}">${formatScoreNum(nilai)}</span>
+                    </div>`
                   : '<span class="text-xs font-bold text-slate-400">—</span>'}
             </td>
           </tr>
@@ -13539,8 +14327,14 @@
             ${questions.map((qObj, idx) => {
               const answered = isQuestionAnswered(idx);
               const myAns = App.me.answers[idx];
-              const correct = answered && isAnswerCorrect(qObj, myAns);
+              const autoCorrect = answered && isAnswerCorrect(qObj, myAns);
               const qType = getQuestionType(qObj);
+              const cIdx = typeof qObj.canonicalIndex === 'number' ? qObj.canonicalIndex : idx;
+              const qKey = `q_${cIdx}`;
+              const myPlayer = Array.isArray(App.room.players) ? App.room.players.find(p => p.id === App.me.id) : null;
+              const overridesMap = (myPlayer && myPlayer.isianOverrides) || (App.me.submittedStats && App.me.submittedStats.isianOverrides) || {};
+              const hasLecturerOverride = qType === 'isian' && typeof overridesMap[qKey] === 'boolean';
+              const correct = hasLecturerOverride ? overridesMap[qKey] : autoCorrect;
               let myAnsText = 'Tidak dijawab';
               if (answered) {
                 if (qType === 'isian') {
@@ -13552,13 +14346,16 @@
                 }
               }
               const correctText = getCorrectAnswerDisplay(qObj);
+              const badgeLabel = hasLecturerOverride
+                ? (correct ? '✓ Dibenarkan Dosen' : '✕ Dikoreksi Salah oleh Dosen')
+                : (correct ? '✓ Benar' : answered ? '✕ Belum Tepat' : 'Kosong');
 
               return `
                 <div class="p-4 rounded-2xl border ${correct ? 'bg-emerald-50/60 border-emerald-200' : 'bg-rose-50/50 border-rose-200'} space-y-2">
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-xs font-black text-slate-700 tabular-nums">Soal #${idx + 1}</span>
-                    <span class="px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold ${correct ? 'bg-emerald-600 text-white' : answered ? 'bg-rose-600 text-white' : 'bg-slate-200 text-slate-600'}">
-                      ${correct ? '✓ Benar' : answered ? '✕ Belum Tepat' : 'Kosong'}
+                    <span class="px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold ${correct ? 'bg-emerald-600 text-white' : answered || hasLecturerOverride ? 'bg-rose-600 text-white' : 'bg-slate-200 text-slate-600'}">
+                      ${badgeLabel}
                     </span>
                   </div>
                   ${qObj.arabic ? `<p class="arabic-text text-xl text-teal-950" dir="rtl">${escapeHtml(qObj.arabic)}</p>` : ''}
@@ -13605,62 +14402,41 @@
 
       // Jika mahasiswa sudah mengumpulkan ujian sebelum waktu kelas berakhir
       if (App.me.submitted) {
-        const scoring = getRoomScoringConfig(App.room);
-        const stats = App.me.submittedStats || { answeredCount: getStudentAnsweredCount(), correctCount: 0, totalQ, nilai: 0, maxScore: scoring.maxScore, remainingSec: App.room.timeLeft };
-        const maxScoreVal = stats.maxScore || scoring.maxScore || 100;
-        const wrongOrEmpty = Math.max(0, stats.totalQ - stats.correctCount);
-        const unanswered = Math.max(0, stats.totalQ - stats.answeredCount);
+        const stats = App.me.submittedStats || { answeredCount: getStudentAnsweredCount(), totalQ, remainingSec: App.room.timeLeft };
+        const answeredVal = Math.min(totalQ, Math.max(0, Number(stats.answeredCount) || 0));
+        const unanswered = Math.max(0, (stats.totalQ || totalQ) - answeredVal);
 
         return `
-          <div class="w-full max-w-3xl mx-auto space-y-5 animate-pop pb-12">
+          <div class="w-full max-w-2xl mx-auto space-y-5 animate-pop pb-12">
             <div class="glass-card rounded-3xl p-6 sm:p-8 text-center space-y-5 border-2 border-emerald-300">
               <div class="w-16 h-16 rounded-2xl bg-emerald-600 text-white flex items-center justify-center text-3xl mx-auto shadow-md">
                 ✓
               </div>
-              <div class="space-y-1">
+              <div class="space-y-1.5">
                 <p class="text-xs font-extrabold uppercase tracking-wider text-emerald-700">Ujian CBT Telah Dikumpulkan</p>
                 <h2 class="text-2xl sm:text-3xl font-black text-slate-900">Terima Kasih, ${escapeHtml(App.me.name)}!</h2>
-                <p class="text-xs sm:text-sm text-slate-500">
-                  Jawaban Anda telah tersimpan. Menunggu peserta lain selesai atau Dosen mengakhiri ujian untuk melihat rekap kelas.
+                <p class="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                  Jawaban Anda telah tersimpan dan diteruskan kepada Dosen. Silakan tunggu hingga sesi kelas berakhir.
                 </p>
               </div>
 
-              <!-- Ringkasan Nilai CBT Pribadi -->
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-slate-200/80 tabular-nums">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-slate-200/80 tabular-nums">
+                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
+                  <p class="text-[11px] font-bold text-slate-500">Soal Terjawab</p>
+                  <p class="text-2xl font-black text-slate-900 mt-1">${answeredVal}<span class="text-sm font-bold text-slate-400">/${stats.totalQ || totalQ}</span></p>
+                </div>
                 <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-3.5">
-                  <p class="text-[11px] font-bold text-emerald-700">Nilai CBT</p>
-                  <p class="text-3xl font-black text-emerald-800 mt-0.5">${formatScoreNum(stats.nilai)}<span class="text-sm font-bold text-emerald-700/75">/${formatScoreNum(maxScoreVal)}</span></p>
+                  <p class="text-[11px] font-bold text-emerald-700">Status</p>
+                  <p class="text-lg font-black text-emerald-800 mt-1.5">Terkumpul ✓</p>
                 </div>
                 <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
-                  <p class="text-[11px] font-bold text-slate-500">Benar</p>
-                  <p class="text-2xl font-black text-slate-900 mt-1">${stats.correctCount}/${stats.totalQ}</p>
-                </div>
-                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
-                  <p class="text-[11px] font-bold text-slate-500">Salah / Kosong</p>
-                  <p class="text-2xl font-black text-slate-700 mt-1">${wrongOrEmpty}</p>
-                </div>
-                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
-                  <p class="text-[11px] font-bold text-slate-500">Sisa Waktu</p>
+                  <p class="text-[11px] font-bold text-slate-500">Sisa Waktu Kelas</p>
                   <p id="live-timer-text" class="text-2xl font-black text-teal-800 mt-1">${formatDurationMMSS(App.room.timeLeft)}</p>
                 </div>
               </div>
 
-              ${typeof stats.objCorrect === 'number' ? `
-                <div class="rounded-2xl bg-teal-50/80 border border-teal-200 px-4 py-2.5 text-xs font-bold text-teal-900 tabular-nums">
-                  Rincian Skor: Objektif ${stats.objCorrect}/${stats.objTotal} (×${formatScoreNum(stats.objPoints ?? scoring.objPoints)}) · Isian ${stats.isianCorrect}/${stats.isianTotal} (×${formatScoreNum(stats.isianPoints ?? scoring.isianPoints)})
-                </div>
-              ` : ''}
-
               ${unanswered > 0 ? `<p class="text-xs text-slate-500">Catatan: ${unanswered} soal tidak dijawab saat pengumpulan.</p>` : ''}
-
-              <div class="pt-1">
-                <button type="button" onclick="playerToggleReview()" class="px-5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-900 text-xs sm:text-sm font-extrabold transition">
-                  ${App.me.showReview ? '✕ Sembunyikan Pembahasan' : '📖 Lihat Pembahasan Jawaban Saya'}
-                </button>
-              </div>
             </div>
-
-            ${App.me.showReview ? renderStudentAnswerReviewHTML() : ''}
           </div>
         `;
       }
@@ -14519,6 +15295,16 @@
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (App.isianReview && App.isianReview.open) {
+          e.preventDefault();
+          hostCloseIsianReview();
+          return;
+        }
+        if (App.aiGen && App.aiGen.open) {
+          e.preventDefault();
+          hostCloseAiGenerator();
+          return;
+        }
         if (App.students && App.students.editModalOpen) {
           e.preventDefault();
           hostCancelStudentEdit();

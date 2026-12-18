@@ -88,6 +88,14 @@ export interface LiveRoomAvatar {
   bg: string;
 }
 
+export interface IsianResponseItem {
+  qIndex: number;
+  q: string;
+  keys: string;
+  answer: string;
+  autoCorrect: boolean;
+}
+
 export interface LiveRoomPlayerPayload {
   id: string;
   name: string;
@@ -100,6 +108,7 @@ export interface LiveRoomPlayerPayload {
   lastStreakBonus?: number;
   streak: number;
   correctCount: number;
+  objCorrectCount?: number;
   isBot: boolean;
   currentAnswer: number | string[] | null;
   answeredQIndex?: number;
@@ -111,9 +120,12 @@ export interface LiveRoomPlayerPayload {
   lockedAt?: number;
   lockReason?: string;
   violationCount?: number;
+  isianResponses?: Record<string, IsianResponseItem>;
+  isianOverrides?: Record<string, boolean>;
 }
 
 export interface LiveRoomQuestionPayload {
+  canonicalIndex?: number;
   type?: QuestionType;
   q: string;
   arabic?: string;
@@ -541,6 +553,47 @@ function roundScore2(val: unknown): number {
   return Math.max(0, Math.min(1000000, Math.round(num * 100) / 100));
 }
 
+const ISIAN_MAP_KEY_REGEX = /^[a-zA-Z0-9_-]{1,32}$/;
+
+function sanitizeIsianResponses(raw: unknown): Record<string, IsianResponseItem> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, IsianResponseItem> = {};
+  const entries = Object.entries(raw as Record<string, unknown>);
+  let count = 0;
+  for (const [rawKey, val] of entries) {
+    if (count >= 60) break;
+    const key = String(rawKey || '').trim();
+    if (!ISIAN_MAP_KEY_REGEX.test(key)) continue;
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const obj = val as Record<string, unknown>;
+    out[key] = {
+      qIndex: Math.max(0, Math.min(200, Math.floor(Number(obj.qIndex) || 0))),
+      q: clampString(obj.q, 240, ''),
+      keys: clampString(obj.keys, 240, ''),
+      answer: clampString(obj.answer, 200, ''),
+      autoCorrect: Boolean(obj.autoCorrect),
+    };
+    count += 1;
+  }
+  return out;
+}
+
+function sanitizeIsianOverrides(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, boolean> = {};
+  const entries = Object.entries(raw as Record<string, unknown>);
+  let count = 0;
+  for (const [rawKey, val] of entries) {
+    if (count >= 60) break;
+    const key = String(rawKey || '').trim();
+    if (!ISIAN_MAP_KEY_REGEX.test(key)) continue;
+    if (typeof val !== 'boolean') continue;
+    out[key] = val;
+    count += 1;
+  }
+  return out;
+}
+
 export interface HostExamResultEntryRecord {
   id: string;
   pin: string;
@@ -549,6 +602,7 @@ export interface HostExamResultEntryRecord {
   className: string;
   score: number;
   correctCount: number;
+  objCorrectCount?: number;
   answeredCount: number;
   totalQuestions: number;
   maxScore: number;
@@ -558,6 +612,8 @@ export interface HostExamResultEntryRecord {
   locked: boolean;
   violationCount: number;
   isBot: boolean;
+  isianResponses?: Record<string, IsianResponseItem>;
+  isianOverrides?: Record<string, boolean>;
 }
 
 export interface HostExamResultRecord {
@@ -705,6 +761,7 @@ function firestoreDocToLivePlayer(
     lastStreakBonus: typeof data.lastStreakBonus === 'number' ? data.lastStreakBonus : 0,
     streak: typeof data.streak === 'number' ? data.streak : 0,
     correctCount: typeof data.correctCount === 'number' ? data.correctCount : 0,
+    objCorrectCount: typeof data.objCorrectCount === 'number' ? data.objCorrectCount : undefined,
     isBot: Boolean(data.isBot),
     currentAnswer,
     answeredQIndex,
@@ -716,6 +773,8 @@ function firestoreDocToLivePlayer(
     lockedAt: typeof data.lockedAt === 'number' ? data.lockedAt : 0,
     lockReason: typeof data.lockReason === 'string' ? data.lockReason : '',
     violationCount: typeof data.violationCount === 'number' ? data.violationCount : 0,
+    isianResponses: sanitizeIsianResponses(data.isianResponses),
+    isianOverrides: sanitizeIsianOverrides(data.isianOverrides),
   };
 }
 
@@ -1774,7 +1833,7 @@ class QuranCbtFirebaseBridge {
         ? player.currentAnswer.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12)
         : [];
 
-      batch.update(pRef, {
+      const updatePayload: Record<string, unknown> = {
         score: roundScore2(player.score),
         lastDelta: Math.max(0, Math.min(5000, Math.floor(Number(player.lastDelta) || 0))),
         lastBasePoints: Math.max(0, Math.min(2000, Math.floor(Number(player.lastBasePoints) || 0))),
@@ -1793,7 +1852,18 @@ class QuranCbtFirebaseBridge {
         lockReason: clampString(player.lockReason ?? '', 200, ''),
         violationCount: Math.max(0, Math.min(50, Math.floor(Number(player.violationCount) || 0))),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (typeof player.objCorrectCount === 'number') {
+        updatePayload.objCorrectCount = Math.max(0, Math.min(200, Math.floor(player.objCorrectCount)));
+      }
+      if (player.isianResponses && typeof player.isianResponses === 'object') {
+        updatePayload.isianResponses = sanitizeIsianResponses(player.isianResponses);
+      }
+      if (player.isianOverrides && typeof player.isianOverrides === 'object') {
+        updatePayload.isianOverrides = sanitizeIsianOverrides(player.isianOverrides);
+      }
+
+      batch.update(pRef, updatePayload);
       try {
         await batch.commit();
       } catch (error) {
@@ -1831,7 +1901,7 @@ class QuranCbtFirebaseBridge {
           ? player.currentAnswer.map((w) => clampString(w, 80, '')).filter(Boolean).slice(0, 12)
           : [];
 
-        batch.update(pRef, {
+        const updatePayload: Record<string, unknown> = {
           score: roundScore2(player.score),
           lastDelta: Math.max(0, Math.min(5000, Math.floor(Number(player.lastDelta) || 0))),
           lastBasePoints: Math.max(0, Math.min(2000, Math.floor(Number(player.lastBasePoints) || 0))),
@@ -1850,12 +1920,57 @@ class QuranCbtFirebaseBridge {
           lockReason: clampString(player.lockReason ?? '', 200, ''),
           violationCount: Math.max(0, Math.min(50, Math.floor(Number(player.violationCount) || 0))),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (typeof player.objCorrectCount === 'number') {
+          updatePayload.objCorrectCount = Math.max(0, Math.min(200, Math.floor(player.objCorrectCount)));
+        }
+        if (player.isianResponses && typeof player.isianResponses === 'object') {
+          updatePayload.isianResponses = sanitizeIsianResponses(player.isianResponses);
+        }
+        if (player.isianOverrides && typeof player.isianOverrides === 'object') {
+          updatePayload.isianOverrides = sanitizeIsianOverrides(player.isianOverrides);
+        }
+
+        batch.update(pRef, updatePayload);
       }
       try {
         await batch.commit();
       } catch (error) {
         handleFirestoreError(error, OperationType.UPDATE, `liveRooms/${pin}/players`);
+      }
+    });
+  }
+
+  async hostUpdateLivePlayerIsianGrading(
+    pin: string,
+    playerId: string,
+    payload: {
+      score: number;
+      correctCount: number;
+      objCorrectCount: number;
+      isianOverrides: Record<string, boolean>;
+    }
+  ): Promise<boolean> {
+    if (!PIN_CLEAN_REGEX.test(pin)) return false;
+    const safeId = sanitizeId(playerId, 64, 'p');
+    return this.enqueueLiveWrite(async () => {
+      const batch = writeBatch(db);
+      const authorized = await this.attachHostAuthUpdate(batch, pin);
+      if (!authorized) return false;
+      const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
+      batch.update(pRef, {
+        score: roundScore2(payload.score),
+        correctCount: Math.max(0, Math.min(200, Math.floor(Number(payload.correctCount) || 0))),
+        objCorrectCount: Math.max(0, Math.min(200, Math.floor(Number(payload.objCorrectCount) || 0))),
+        isianOverrides: sanitizeIsianOverrides(payload.isianOverrides),
+        updatedAt: serverTimestamp(),
+      });
+      try {
+        await batch.commit();
+        return true;
+      } catch (error) {
+        console.warn(`Gagal memperbarui koreksi isian liveRooms/${pin}/players/${safeId}:`, error);
+        return false;
       }
     });
   }
@@ -2027,9 +2142,11 @@ class QuranCbtFirebaseBridge {
             data.type === 'tf' || data.type === 'arrange' || data.type === 'isian' ? data.type : 'mcq'
           ) as QuestionType;
           const wordsList = Array.isArray(data.words) ? data.words.map(String) : [];
+          const orderIndex = typeof data.orderIndex === 'number' ? data.orderIndex : 0;
           return {
-            orderIndex: typeof data.orderIndex === 'number' ? data.orderIndex : 0,
+            orderIndex,
             payload: {
+              canonicalIndex: orderIndex,
               type: qType,
               q: typeof data.question === 'string' ? data.question : '',
               arabic: typeof data.arabic === 'string' ? data.arabic : '',
@@ -2073,24 +2190,33 @@ class QuranCbtFirebaseBridge {
     summary: {
       answeredCount: number;
       correctCount: number;
+      objCorrectCount?: number;
       score: number;
       answerTimeLeft: number;
       submittedAt: number;
+      isianResponses?: Record<string, IsianResponseItem>;
     }
   ): Promise<void> {
     if (!PIN_CLEAN_REGEX.test(pin)) return;
     const safeId = sanitizeId(playerId, 64, 'p');
     const pPath = `liveRooms/${pin}/players/${safeId}`;
+    const submitDoc: Record<string, unknown> = {
+      answeredCount: Math.max(0, Math.min(200, Math.floor(Number(summary.answeredCount) || 0))),
+      submitted: true,
+      submittedAt: Math.max(0, Math.floor(Number(summary.submittedAt) || Date.now())),
+      correctCount: Math.max(0, Math.min(200, Math.floor(Number(summary.correctCount) || 0))),
+      score: roundScore2(summary.score),
+      answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(summary.answerTimeLeft) || 0))),
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof summary.objCorrectCount === 'number') {
+      submitDoc.objCorrectCount = Math.max(0, Math.min(200, Math.floor(summary.objCorrectCount)));
+    }
+    if (summary.isianResponses && typeof summary.isianResponses === 'object') {
+      submitDoc.isianResponses = sanitizeIsianResponses(summary.isianResponses);
+    }
     try {
-      await updateDoc(doc(db, 'liveRooms', pin, 'players', safeId), {
-        answeredCount: Math.max(0, Math.min(200, Math.floor(Number(summary.answeredCount) || 0))),
-        submitted: true,
-        submittedAt: Math.max(0, Math.floor(Number(summary.submittedAt) || Date.now())),
-        correctCount: Math.max(0, Math.min(200, Math.floor(Number(summary.correctCount) || 0))),
-        score: roundScore2(summary.score),
-        answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(summary.answerTimeLeft) || 0))),
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(doc(db, 'liveRooms', pin, 'players', safeId), submitDoc);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, pPath);
     }
@@ -3885,6 +4011,7 @@ class QuranCbtFirebaseBridge {
       className: clampString(raw.className, 60, ''),
       score: roundScore2(raw.score ?? 0),
       correctCount: Math.max(0, Math.floor(Number(raw.correctCount) || 0)),
+      objCorrectCount: typeof raw.objCorrectCount === 'number' ? Math.max(0, Math.floor(raw.objCorrectCount)) : undefined,
       answeredCount: Math.max(0, Math.floor(Number(raw.answeredCount) || 0)),
       totalQuestions: Math.max(0, Math.floor(Number(raw.totalQuestions) || 0)),
       maxScore: roundScore2(raw.maxScore ?? 100),
@@ -3894,6 +4021,8 @@ class QuranCbtFirebaseBridge {
       locked: Boolean(raw.locked),
       violationCount: Math.max(0, Math.floor(Number(raw.violationCount) || 0)),
       isBot: Boolean(raw.isBot),
+      isianResponses: sanitizeIsianResponses(raw.isianResponses),
+      isianOverrides: sanitizeIsianOverrides(raw.isianOverrides),
     };
   }
 
@@ -3937,6 +4066,33 @@ class QuranCbtFirebaseBridge {
         ]);
         const existingEntryIds = new Set(existingEntriesSnap.docs.map((d) => d.id));
 
+        const buildEntryCommon = (item: HostExamResultEntryRecord) => {
+          const base: Record<string, unknown> = {
+            pin: String(summary.pin).trim(),
+            nim: normalizeNim(item.nim || ''),
+            name: clampString(item.name, 80, 'Mahasiswa'),
+            className: clampString(item.className, 60, ''),
+            score: roundScore2(item.score),
+            correctCount: Math.max(0, Math.min(200, Math.floor(Number(item.correctCount) || 0))),
+            answeredCount: Math.max(0, Math.min(200, Math.floor(Number(item.answeredCount) || 0))),
+            totalQuestions: Math.max(0, Math.min(200, Math.floor(Number(item.totalQuestions ?? summary.totalQuestions) || 0))),
+            maxScore: roundScore2(item.maxScore ?? summary.maxScore ?? 100),
+            submitted: Boolean(item.submitted),
+            submittedAt: Math.max(0, Math.floor(Number(item.submittedAt) || 0)),
+            answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(item.answerTimeLeft) || 0))),
+            locked: Boolean(item.locked),
+            violationCount: Math.max(0, Math.min(100, Math.floor(Number(item.violationCount) || 0))),
+            isBot: Boolean(item.isBot),
+            isianResponses: sanitizeIsianResponses(item.isianResponses),
+            isianOverrides: sanitizeIsianOverrides(item.isianOverrides),
+            updatedAt: serverTimestamp(),
+          };
+          if (typeof item.objCorrectCount === 'number') {
+            base.objCorrectCount = Math.max(0, Math.min(200, Math.floor(item.objCorrectCount)));
+          }
+          return base;
+        };
+
         const commonSummary = {
           sessionId: safeSessionId,
           sessionLabel: clampString(summary.sessionLabel, 80, 'Sesi Ujian'),
@@ -3976,24 +4132,7 @@ class QuranCbtFirebaseBridge {
         for (const item of firstChunk) {
           const safeEntryId = sanitizeId(item.id || (item.nim ? `nim_${item.nim.toLowerCase()}` : 'p'), 64, 'p');
           const entryRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries', safeEntryId);
-          const entryCommon = {
-            pin: String(summary.pin).trim(),
-            nim: normalizeNim(item.nim || ''),
-            name: clampString(item.name, 80, 'Mahasiswa'),
-            className: clampString(item.className, 60, ''),
-            score: roundScore2(item.score),
-            correctCount: Math.max(0, Math.min(200, Math.floor(Number(item.correctCount) || 0))),
-            answeredCount: Math.max(0, Math.min(200, Math.floor(Number(item.answeredCount) || 0))),
-            totalQuestions: Math.max(0, Math.min(200, Math.floor(Number(item.totalQuestions ?? summary.totalQuestions) || 0))),
-            maxScore: roundScore2(item.maxScore ?? summary.maxScore ?? 100),
-            submitted: Boolean(item.submitted),
-            submittedAt: Math.max(0, Math.floor(Number(item.submittedAt) || 0)),
-            answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(item.answerTimeLeft) || 0))),
-            locked: Boolean(item.locked),
-            violationCount: Math.max(0, Math.min(100, Math.floor(Number(item.violationCount) || 0))),
-            isBot: Boolean(item.isBot),
-            updatedAt: serverTimestamp(),
-          };
+          const entryCommon = buildEntryCommon(item);
           if (existingEntryIds.has(safeEntryId)) {
             batch0.update(entryRef, entryCommon);
           } else {
@@ -4015,24 +4154,7 @@ class QuranCbtFirebaseBridge {
           for (const item of chunk) {
             const safeEntryId = sanitizeId(item.id || (item.nim ? `nim_${item.nim.toLowerCase()}` : 'p'), 64, 'p');
             const entryRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries', safeEntryId);
-            const entryCommon = {
-              pin: String(summary.pin).trim(),
-              nim: normalizeNim(item.nim || ''),
-              name: clampString(item.name, 80, 'Mahasiswa'),
-              className: clampString(item.className, 60, ''),
-              score: roundScore2(item.score),
-              correctCount: Math.max(0, Math.min(200, Math.floor(Number(item.correctCount) || 0))),
-              answeredCount: Math.max(0, Math.min(200, Math.floor(Number(item.answeredCount) || 0))),
-              totalQuestions: Math.max(0, Math.min(200, Math.floor(Number(item.totalQuestions ?? summary.totalQuestions) || 0))),
-              maxScore: roundScore2(item.maxScore ?? summary.maxScore ?? 100),
-              submitted: Boolean(item.submitted),
-              submittedAt: Math.max(0, Math.floor(Number(item.submittedAt) || 0)),
-              answerTimeLeft: Math.max(0, Math.min(10800, Math.floor(Number(item.answerTimeLeft) || 0))),
-              locked: Boolean(item.locked),
-              violationCount: Math.max(0, Math.min(100, Math.floor(Number(item.violationCount) || 0))),
-              isBot: Boolean(item.isBot),
-              updatedAt: serverTimestamp(),
-            };
+            const entryCommon = buildEntryCommon(item);
             if (existingEntryIds.has(safeEntryId)) {
               batch.update(entryRef, entryCommon);
             } else {
@@ -4050,6 +4172,51 @@ class QuranCbtFirebaseBridge {
         return true;
       } catch (error) {
         console.warn('Gagal menyimpan arsip nilai ujian ke HostWorkspace:', error);
+        return false;
+      }
+    });
+  }
+
+  async hostUpdateExamResultEntryGrading(
+    resultId: string,
+    entryId: string,
+    payload: {
+      score: number;
+      correctCount: number;
+      objCorrectCount: number;
+      isianOverrides: Record<string, boolean>;
+      averageScore: number;
+      highestScore: number;
+    }
+  ): Promise<boolean> {
+    if (!this.hasHostWorkspace()) return false;
+    const safeResultId = sanitizeId(resultId, 64, 'res');
+    const safeEntryId = sanitizeId(entryId, 64, 'p');
+    return this.enqueueWorkspaceWrite(async () => {
+      const wsId = this.hostWorkspaceId;
+      const ready = await this.ensureHostWorkspaceInitialized();
+      if (!ready) return false;
+      try {
+        const resRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId);
+        const entryRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries', safeEntryId);
+        const batch = writeBatch(db);
+        if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
+        batch.update(entryRef, {
+          score: roundScore2(payload.score),
+          correctCount: Math.max(0, Math.min(200, Math.floor(Number(payload.correctCount) || 0))),
+          objCorrectCount: Math.max(0, Math.min(200, Math.floor(Number(payload.objCorrectCount) || 0))),
+          isianOverrides: sanitizeIsianOverrides(payload.isianOverrides),
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(resRef, {
+          averageScore: roundScore2(payload.averageScore),
+          highestScore: roundScore2(payload.highestScore),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        return true;
+      } catch (error) {
+        console.warn('Gagal memperbarui koreksi isian pada arsip nilai:', error);
         return false;
       }
     });

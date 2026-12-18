@@ -34,6 +34,7 @@ interface RoomPlayer {
   lastStreakBonus?: number;
   streak: number;
   correctCount: number;
+  objCorrectCount?: number;
   isBot: boolean;
   currentAnswer: number | string | string[] | null;
   answerTimeLeft: number;
@@ -44,6 +45,8 @@ interface RoomPlayer {
   lockedAt?: number;
   lockReason?: string;
   violationCount?: number;
+  isianResponses?: Record<string, unknown>;
+  isianOverrides?: Record<string, boolean>;
   skill?: number;
 }
 
@@ -380,6 +383,10 @@ setInterval(() => {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, platform: 'express', realtime: 'firestore' });
+  });
 
   // Endpoint Login Dosen / Admin (verifikasi khusus di server)
   app.post('/api/admin/login', (req, res) => {
@@ -1306,10 +1313,20 @@ async function startServer() {
         if (target && !target.submitted) {
           target.answeredCount = Math.max(0, Math.min(200, Math.floor(Number(payload?.answeredCount) || 0)));
           target.correctCount = Math.max(0, Math.min(200, Math.floor(Number(payload?.correctCount) || 0)));
-          target.score = Math.max(0, Math.min(1000000, Math.floor(Number(payload?.score) || 0)));
+          if (typeof payload?.objCorrectCount === 'number' && Number.isFinite(payload.objCorrectCount)) {
+            target.objCorrectCount = Math.max(0, Math.min(200, Math.floor(payload.objCorrectCount)));
+          }
+          const rawScore = Number(payload?.score);
+          target.score = Number.isFinite(rawScore) && rawScore > 0
+            ? Math.min(1000000, Math.round(rawScore * 100) / 100)
+            : 0;
           target.answerTimeLeft = Math.max(0, Math.min(10800, Math.floor(Number(payload?.answerTimeLeft) || 0)));
           target.submitted = true;
           target.submittedAt = Math.max(0, Math.floor(Number(payload?.submittedAt) || Date.now()));
+          if (payload?.isianResponses && typeof payload.isianResponses === 'object' && !Array.isArray(payload.isianResponses)) {
+            target.isianResponses = payload.isianResponses as Record<string, unknown>;
+          }
+          target.isianOverrides = {};
           entry.updatedAt = Date.now();
         }
 
@@ -1445,6 +1462,11 @@ async function startServer() {
     });
   });
 
+  // Pastikan permintaan /api/* yang tidak cocok tidak jatuh ke Vite middleware atau SPA HTML
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ ok: false, error: 'Endpoint API tidak ditemukan.' });
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({
@@ -1462,7 +1484,7 @@ async function startServer() {
 
   const PORT = Number(process.env.PORT) || 3000;
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Qur'anCBT (Studi Qur'an) server listening on http://0.0.0.0:${PORT}`);
+    console.log(`UAS Studi Qur'an CBT server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
