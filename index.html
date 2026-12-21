@@ -3351,10 +3351,10 @@
       return next;
     }
 
-    function getStudentShuffleSeed(pinOverride, startOverride) {
+    function getStudentShuffleSeed(pinOverride, startOverride, studentKeyOverride = '') {
       const pin = String(pinOverride || App.room.pin || App.me.enteredPin || 'room');
       const startTs = String(startOverride || App.room.questionStartTime || 1);
-      const studentKey = String(App.me.nim || App.me.id || 'student').trim().toUpperCase();
+      const studentKey = String(studentKeyOverride || App.me.nim || App.me.id || 'student').trim().toUpperCase();
       return `${pin}_${startTs}::${studentKey}`;
     }
 
@@ -3551,6 +3551,173 @@
       return Object.keys(entry.isianOverrides).filter(k => typeof entry.isianOverrides[k] === 'boolean').length;
     }
 
+    function getCanonicalQuestionsForContext(questionsList, packId = '') {
+      if (Array.isArray(questionsList) && questionsList.length > 0 && questionsList.some(q => q && q.q)) {
+        return questionsList;
+      }
+      if (packId && QUIZ_PACKS[packId] && Array.isArray(QUIZ_PACKS[packId].questions)) {
+        return prepareQuestions(packId);
+      }
+      return [];
+    }
+
+    function isRawAnswerProvided(qObj, rawAns) {
+      const qType = getQuestionType(qObj);
+      if (qType === 'mcq') return typeof rawAns === 'number' && Number.isFinite(rawAns) && rawAns >= 0;
+      if (qType === 'arrange') return Array.isArray(rawAns) && rawAns.length > 0;
+      if (qType === 'isian') return typeof rawAns === 'string' && rawAns.trim().length > 0;
+      return false;
+    }
+
+    function buildIsianResponseTemplateFromQuestion(qObj, fallbackIdx = 0) {
+      const cIdx = typeof qObj.canonicalIndex === 'number' ? qObj.canonicalIndex : fallbackIdx;
+      const acceptedKeys = Array.isArray(qObj.words) && qObj.words.length > 0
+        ? qObj.words
+        : (Array.isArray(qObj.correctOrder) ? qObj.correctOrder : []);
+      return {
+        qKey: `q_${cIdx}`,
+        item: {
+          qIndex: cIdx,
+          q: String(qObj.q || '').slice(0, 240),
+          keys: acceptedKeys.join(' | ').slice(0, 240),
+          answer: '',
+          autoCorrect: false
+        }
+      };
+    }
+
+    function evaluatePlayerFromDraftAnswers(canonicalQs, player, pin, startTs, objPoints, isianPoints) {
+      if (!Array.isArray(canonicalQs) || canonicalQs.length === 0 || !player) return null;
+      const seed = getStudentShuffleSeed(pin, startTs, player.nim || player.id || 'student');
+      const studentQs = randomizeQuestionsForStudent(canonicalQs, seed);
+      const draftAns = (player.draftAnswers && typeof player.draftAnswers === 'object') ? player.draftAnswers : {};
+      const overrides = (player.isianOverrides && typeof player.isianOverrides === 'object') ? player.isianOverrides : {};
+
+      let answeredCount = 0;
+      let objCorrectCount = 0;
+      let autoIsianCorrect = 0;
+      let effectiveIsianCorrect = 0;
+      const isianResponses = {};
+
+      studentQs.forEach((qObj, idx) => {
+        if (!qObj || !qObj.q) return;
+        const isIsian = getQuestionType(qObj) === 'isian';
+        const rawAns = Object.prototype.hasOwnProperty.call(draftAns, idx) ? draftAns[idx] : draftAns[String(idx)];
+        const answered = isRawAnswerProvided(qObj, rawAns);
+        let isCorrect = false;
+        if (answered) {
+          answeredCount++;
+          isCorrect = isAnswerCorrect(qObj, rawAns);
+        }
+        if (isIsian) {
+          const tpl = buildIsianResponseTemplateFromQuestion(qObj, idx);
+          const item = {
+            ...tpl.item,
+            answer: typeof rawAns === 'string' ? rawAns.trim().slice(0, 200) : '',
+            autoCorrect: Boolean(isCorrect)
+          };
+          isianResponses[tpl.qKey] = item;
+          if (item.autoCorrect) autoIsianCorrect++;
+          const effOk = typeof overrides[tpl.qKey] === 'boolean' ? overrides[tpl.qKey] : item.autoCorrect;
+          if (effOk) effectiveIsianCorrect++;
+        } else if (isCorrect) {
+          objCorrectCount++;
+        }
+      });
+
+      const safeObjPts = sanitizePointWeight(objPoints, 1);
+      const safeIsianPts = sanitizePointWeight(isianPoints, 2.5);
+      const correctCount = objCorrectCount + effectiveIsianCorrect;
+      const score = roundScore2Client(objCorrectCount * safeObjPts + effectiveIsianCorrect * safeIsianPts);
+
+      return {
+        answeredCount,
+        objCorrectCount,
+        autoIsianCorrect,
+        isianCorrect: effectiveIsianCorrect,
+        correctCount,
+        score,
+        isianResponses
+      };
+    }
+
+    function hydrateIsianEntryTranscript(entry, canonicalQs, options = {}) {
+      if (!entry || !Array.isArray(canonicalQs) || canonicalQs.length === 0) return false;
+      const isianQs = canonicalQs
+        .map((qObj, idx) => ({ qObj, idx }))
+        .filter(pair => pair.qObj && getQuestionType(pair.qObj) === 'isian');
+      if (isianQs.length === 0) return false;
+
+      const existing = (entry.isianResponses && typeof entry.isianResponses === 'object') ? entry.isianResponses : {};
+      const origKeys = Object.keys(existing);
+      const nextResponses = {};
+      origKeys.forEach((k) => {
+        if (existing[k] && typeof existing[k] === 'object') {
+          nextResponses[k] = { ...existing[k] };
+        }
+      });
+
+      const draftEval = (entry.draftAnswers && typeof entry.draftAnswers === 'object' && options.pin)
+        ? evaluatePlayerFromDraftAnswers(
+            canonicalQs,
+            entry,
+            options.pin,
+            options.startTs || 1,
+            options.objPoints,
+            options.isianPoints
+          )
+        : null;
+
+      let changed = false;
+      if (origKeys.length === 0 && typeof entry.objCorrectCount !== 'number') {
+        if (draftEval && draftEval.answeredCount > 0) {
+          entry.objCorrectCount = draftEval.objCorrectCount;
+          if (!Number(entry.answeredCount)) entry.answeredCount = draftEval.answeredCount;
+          changed = true;
+        } else {
+          const totCorr = Math.max(0, Math.floor(Number(entry.correctCount) || 0));
+          const rawScore = roundScore2Client(entry.score);
+          const safeObjPts = sanitizePointWeight(options.objPoints, 1);
+          const safeIsianPts = sanitizePointWeight(options.isianPoints, 2.5);
+          if (totCorr > 0 && rawScore > 0 && Math.abs(safeIsianPts - safeObjPts) > 0.01) {
+            const k = Math.round((rawScore - totCorr * safeObjPts) / (safeIsianPts - safeObjPts));
+            if (k >= 0 && k <= Math.min(totCorr, isianQs.length)) {
+              const approxScore = (totCorr - k) * safeObjPts + k * safeIsianPts;
+              if (Math.abs(approxScore - rawScore) <= 0.2) {
+                entry.objCorrectCount = totCorr - k;
+                if (k > 0) entry._legacyAutoIsianCount = k;
+                changed = true;
+              }
+            }
+          }
+        }
+      }
+
+      isianQs.forEach(({ qObj, idx }) => {
+        const tpl = buildIsianResponseTemplateFromQuestion(qObj, idx);
+        const cur = nextResponses[tpl.qKey];
+        if (!cur) {
+          const fromDraft = draftEval && draftEval.isianResponses && draftEval.isianResponses[tpl.qKey];
+          nextResponses[tpl.qKey] = fromDraft ? { ...fromDraft } : { ...tpl.item };
+          changed = true;
+        } else {
+          if (!cur.q && tpl.item.q) {
+            cur.q = tpl.item.q;
+            changed = true;
+          }
+          if (!cur.keys && tpl.item.keys) {
+            cur.keys = tpl.item.keys;
+            changed = true;
+          }
+        }
+      });
+
+      if (changed) {
+        entry.isianResponses = nextResponses;
+      }
+      return changed;
+    }
+
     function recomputeIsianGradingStats(entry, objPoints, isianPoints) {
       const responses = (entry && entry.isianResponses && typeof entry.isianResponses === 'object')
         ? entry.isianResponses
@@ -3559,7 +3726,7 @@
         ? entry.isianOverrides
         : {};
       const keys = Object.keys(responses);
-      let isianTotal = keys.length;
+      const isianTotal = keys.length;
       let autoIsianCorrect = 0;
       let isianCorrect = 0;
       let overriddenCount = 0;
@@ -3575,9 +3742,19 @@
         if (effOk) isianCorrect++;
       });
 
+      if (
+        overriddenCount === 0 &&
+        autoIsianCorrect === 0 &&
+        entry &&
+        typeof entry._legacyAutoIsianCount === 'number' &&
+        entry._legacyAutoIsianCount > 0
+      ) {
+        isianCorrect = entry._legacyAutoIsianCount;
+      }
+
       const objCorrectCount = (entry && typeof entry.objCorrectCount === 'number' && Number.isFinite(entry.objCorrectCount) && entry.objCorrectCount >= 0)
         ? Math.floor(entry.objCorrectCount)
-        : Math.max(0, (Math.floor(Number(entry && entry.correctCount) || 0)) - autoIsianCorrect);
+        : Math.max(0, (Math.floor(Number(entry && entry.correctCount) || 0)) - (autoIsianCorrect || (Number(entry && entry._legacyAutoIsianCount) || 0)));
 
       const safeObjPts = sanitizePointWeight(objPoints, 1);
       const safeIsianPts = sanitizePointWeight(isianPoints, 2.5);
@@ -4551,6 +4728,11 @@
       let newlySubmitted = false;
       let lockStateChanged = false;
 
+      if (!window.__localIsianGradeLockMap) {
+        window.__localIsianGradeLockMap = new Map();
+      }
+      const gradeLockMap = window.__localIsianGradeLockMap;
+
       cloudPlayers.forEach(cp => {
         if (!cp || !cp.id || cp.isBot) return;
         const cpNim = extractNimFromPlayer(cp);
@@ -4580,6 +4762,9 @@
             lockedAt: Number(cp.lockedAt) || 0,
             lockReason: cp.lockReason || '',
             violationCount: Number(cp.violationCount) || 0,
+            draftAnswers: (cp.draftAnswers && typeof cp.draftAnswers === 'object') ? cp.draftAnswers : {},
+            draftArrange: (cp.draftArrange && typeof cp.draftArrange === 'object') ? cp.draftArrange : {},
+            draftActiveQ: Number(cp.draftActiveQ) || 0,
             isianResponses: (cp.isianResponses && typeof cp.isianResponses === 'object') ? cp.isianResponses : {},
             isianOverrides: (cp.isianOverrides && typeof cp.isianOverrides === 'object') ? cp.isianOverrides : {}
           };
@@ -4610,6 +4795,11 @@
         } else {
           if (cpNim && !existing.nim) existing.nim = cpNim;
           if (cp.className && !existing.className) existing.className = cp.className;
+          if (!existing.submitted && cp.draftAnswers && typeof cp.draftAnswers === 'object') {
+            existing.draftAnswers = cp.draftAnswers;
+            if (cp.draftArrange && typeof cp.draftArrange === 'object') existing.draftArrange = cp.draftArrange;
+            if (typeof cp.draftActiveQ === 'number') existing.draftActiveQ = cp.draftActiveQ;
+          }
 
           if (cp.locked && !cp.submitted && !existing.locked) {
             existing.locked = true;
@@ -4652,48 +4842,57 @@
 
           if (targetRoom.phase === 'QUESTION' || targetRoom.phase === 'FINAL') {
             const nextAnswered = Math.max(0, Number(cp.answeredCount) || 0);
-            if (existing.answeredCount !== nextAnswered) {
+            if (!existing.submitted && existing.answeredCount !== nextAnswered) {
               existing.answeredCount = nextAnswered;
               monitorChanged = true;
             }
             if (cp.submitted && !existing.submitted) {
+              const lockEntry = gradeLockMap.get(`${targetRoom.pin}::${existing.id}`);
+              const hasActiveLocalLock = lockEntry && Date.now() < lockEntry.until;
               existing.submitted = true;
               existing.submittedAt = Number(cp.submittedAt) || Date.now();
-              existing.correctCount = Math.max(0, Number(cp.correctCount) || 0);
-              if (typeof cp.objCorrectCount === 'number') {
-                existing.objCorrectCount = Math.max(0, Math.floor(cp.objCorrectCount));
+              if (!hasActiveLocalLock) {
+                existing.correctCount = Math.max(0, Number(cp.correctCount) || 0);
+                if (typeof cp.objCorrectCount === 'number') {
+                  existing.objCorrectCount = Math.max(0, Math.floor(cp.objCorrectCount));
+                }
+                existing.score = roundScore2Client(cp.score);
+                existing.answeredCount = Math.max(existing.answeredCount || 0, nextAnswered);
+                if (cp.isianOverrides && typeof cp.isianOverrides === 'object') {
+                  existing.isianOverrides = cp.isianOverrides;
+                }
               }
-              existing.score = roundScore2Client(cp.score);
               existing.answerTimeLeft = Math.max(0, Number(cp.answerTimeLeft) || 0);
-              if (cp.isianResponses && typeof cp.isianResponses === 'object' && Object.keys(cp.isianResponses).length > 0) {
+              if (cp.isianResponses && typeof cp.isianResponses === 'object' && Object.keys(cp.isianResponses).length >= getIsianResponseCount(existing)) {
                 existing.isianResponses = cp.isianResponses;
-              }
-              if (cp.isianOverrides && typeof cp.isianOverrides === 'object') {
-                existing.isianOverrides = cp.isianOverrides;
               }
               monitorChanged = true;
               newlySubmitted = true;
               SoundFX.join();
               showToast(`${existing.avatar.emoji} ${existing.name} telah mengumpulkan ujian (${targetSess.label || `PIN ${targetRoom.pin}`}) — Nilai: ${formatScoreNum(existing.score)}.`, 'success');
             } else if (cp.submitted && existing.submitted) {
-              // Sinkronisasi koreksi isian manual lintas perangkat dosen
+              // Sinkronisasi koreksi isian manual lintas perangkat dosen (hormati lock lokal sementara agar tidak ter-revert oleh snapshot tertunda)
               const nextScore = roundScore2Client(cp.score);
               const nextCorrect = Math.max(0, Number(cp.correctCount) || 0);
               const nextOverrides = (cp.isianOverrides && typeof cp.isianOverrides === 'object') ? cp.isianOverrides : {};
               const prevOvSig = JSON.stringify(existing.isianOverrides || {});
               const nextOvSig = JSON.stringify(nextOverrides);
-              if (
+              const lockEntry = gradeLockMap.get(`${targetRoom.pin}::${existing.id}`);
+              const hasActiveLocalLock = lockEntry && Date.now() < lockEntry.until && nextOvSig !== lockEntry.ovSig;
+
+              if (cp.isianResponses && typeof cp.isianResponses === 'object' && Object.keys(cp.isianResponses).length > getIsianResponseCount(existing)) {
+                existing.isianResponses = cp.isianResponses;
+                monitorChanged = true;
+              }
+              if (!hasActiveLocalLock && (
                 existing.score !== nextScore ||
                 existing.correctCount !== nextCorrect ||
                 prevOvSig !== nextOvSig
-              ) {
+              )) {
                 existing.score = nextScore;
                 existing.correctCount = nextCorrect;
                 if (typeof cp.objCorrectCount === 'number') {
                   existing.objCorrectCount = Math.max(0, Math.floor(cp.objCorrectCount));
-                }
-                if (cp.isianResponses && typeof cp.isianResponses === 'object' && Object.keys(cp.isianResponses).length > 0) {
-                  existing.isianResponses = cp.isianResponses;
                 }
                 existing.isianOverrides = nextOverrides;
                 monitorChanged = true;
@@ -8331,6 +8530,44 @@
       });
     }
 
+    function hostFinalizePendingPlayersForExamEnd(targetRoom) {
+      if (!targetRoom || !Array.isArray(targetRoom.players)) return;
+      const canonicalQs = getCanonicalQuestionsForContext(targetRoom.questions, targetRoom.packId);
+      const scoring = getRoomScoringConfig(targetRoom);
+      const nowMs = Date.now();
+
+      targetRoom.players.forEach((p) => {
+        if (!p) return;
+        if (!p.submitted) {
+          const evaluated = evaluatePlayerFromDraftAnswers(
+            canonicalQs,
+            p,
+            targetRoom.pin,
+            targetRoom.questionStartTime,
+            scoring.objPoints,
+            scoring.isianPoints
+          );
+          p.submitted = true;
+          p.submittedAt = p.submittedAt || nowMs;
+          p.answerTimeLeft = 0;
+          if (evaluated) {
+            p.answeredCount = Math.max(Number(p.answeredCount) || 0, evaluated.answeredCount);
+            p.objCorrectCount = evaluated.objCorrectCount;
+            p.correctCount = evaluated.correctCount;
+            p.score = evaluated.score;
+            p.isianResponses = evaluated.isianResponses;
+          }
+        } else if (getIsianResponseCount(p) === 0 && canonicalQs.length > 0) {
+          hydrateIsianEntryTranscript(p, canonicalQs, {
+            objPoints: scoring.objPoints,
+            isianPoints: scoring.isianPoints,
+            pin: targetRoom.pin,
+            startTs: targetRoom.questionStartTime
+          });
+        }
+      });
+    }
+
     function hostFinishCbtExam(sessionOverride = null) {
       const sess = sessionOverride || getActiveHostSession();
       const targetRoom = (sess && sess.room) ? sess.room : App.room;
@@ -8339,8 +8576,11 @@
         sess.botTimeouts = [];
       }
       targetRoom.timeLeft = 0;
+      hostFinalizePendingPlayersForExamEnd(targetRoom);
+      saveHostRoomState({ skipCloudSync: true });
       if (window.QuranCbtFirebase && window.QuranCbtFirebase.isLiveHostReady() && targetRoom.pin) {
-        window.QuranCbtFirebase.hostSyncAllPlayerScores(targetRoom.pin, targetRoom.players).catch(() => {});
+        const realPlayers = (targetRoom.players || []).filter(p => p && !p.isBot);
+        window.QuranCbtFirebase.hostSyncAllPlayerScores(targetRoom.pin, realPlayers).catch(() => {});
       }
       archiveSessionExamResultToCloud(sess, { immediate: true });
       hostShowFinalPodium(sess);
@@ -10869,7 +11109,18 @@
         App.me.progressSyncTimer = null;
       }
 
+      if (!Array.isArray(App.room.questions) || App.room.questions.length === 0 || !App.room.questions.every(q => q && q.q)) {
+        const fallbackCanonical = getCanonicalQuestionsForContext([], App.room.packId);
+        if (fallbackCanonical.length > 0) {
+          App.room.questions = randomizeQuestionsForStudent(fallbackCanonical, getStudentShuffleSeed());
+        }
+      }
+
       const questions = Array.isArray(App.room.questions) ? App.room.questions : [];
+      if (questions.length === 0 || !questions.every(q => q && q.q)) {
+        console.warn('Menunda auto-finalisasi karena naskah soal belum termuat lengkap.');
+        return;
+      }
       const totalQ = questions.length;
       const scoring = getRoomScoringConfig(App.room);
       let answeredCount = 0;
@@ -11065,8 +11316,25 @@
           updateTimerUI();
         }
       } else if (App.room.phase === 'FINAL') {
-        if (!App.me.submitted && App.me.examSessionKey) {
-          playerFinalizeExam(true, true);
+        const sessionKey = `${App.room.pin}_${App.room.questionStartTime || 1}`;
+        if (!App.me.submitted) {
+          if (!App.me.examSessionKey && App.room.pin) {
+            App.me.examSessionKey = sessionKey;
+            loadStudentExamDraft(sessionKey);
+            const myCloudMe = Array.isArray(App.room.players) ? App.room.players.find(p => p.id === App.me.id) : null;
+            mergeCloudDraftIntoStudentState(myCloudMe);
+          }
+          const hasLoadedQs = Array.isArray(App.room.questions) && App.room.questions.length > 0 && App.room.questions.every(q => q && q.q);
+          if (hasLoadedQs) {
+            playerFinalizeExam(true, true);
+          } else {
+            ensureStudentExamQuestionsLoaded().then(() => {
+              if (App.role === 'PLAYER' && !App.me.submitted && App.room.phase === 'FINAL') {
+                playerFinalizeExam(true, true);
+                render();
+              }
+            });
+          }
         }
         if (prevPhase !== 'FINAL' || App.screen !== 'PLAYER_FINAL') {
           clearTimers();
@@ -11753,7 +12021,7 @@
                         </td>
                         <td class="py-3 px-2 sm:px-3 text-right whitespace-nowrap">
                           <div class="inline-flex items-center justify-end gap-1.5">
-                            ${isHostView && p.submitted && hasIsian ? `
+                            ${isHostView && hasIsian ? `
                               <button type="button" onclick="hostOpenIsianReview('live', '${escapeHtml(p.id)}')"
                                 class="px-2.5 py-1 rounded-lg text-[11px] font-extrabold border transition ${ovCount > 0 ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300' : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'}"
                                 title="Periksa & koreksi manual jawaban isian mahasiswa ini">
@@ -12165,6 +12433,17 @@
     }
 
     /* ---------- KOREKSI MANUAL JAWABAN ISIAN SINGKAT (KHUSUS DOSEN) ---------- */
+    function markLocalIsianGradeLock(pin, playerId, overridesObj) {
+      if (!pin || !playerId) return;
+      if (!window.__localIsianGradeLockMap) {
+        window.__localIsianGradeLockMap = new Map();
+      }
+      window.__localIsianGradeLockMap.set(`${pin}::${playerId}`, {
+        until: Date.now() + 10000,
+        ovSig: JSON.stringify(overridesObj || {})
+      });
+    }
+
     function getIsianReviewContext() {
       const st = App.isianReview;
       if (!st || !st.open) return null;
@@ -12182,6 +12461,9 @@
       let sessionLabel = 'Sesi Ujian';
       let pin = '';
       let resultId = '';
+      let packId = 'sq_pack1';
+      let startTs = 1;
+      let roomQuestions = [];
 
       if (st.source === 'archive') {
         resultId = String(st.resultId || '');
@@ -12193,7 +12475,6 @@
           : [];
         archiveEntry = archiveEntries.find(e => e && e.id === st.playerId) || null;
         entry = archiveEntry;
-        targetList = archiveEntries.filter(e => e && (e.submitted || getIsianResponseCount(e) > 0));
 
         if (archiveSummary) {
           objPoints = sanitizePointWeight(archiveSummary.objPoints, 1);
@@ -12201,14 +12482,19 @@
           maxScore = roundScore2Client(archiveSummary.maxScore || 100) || 100;
           sessionLabel = archiveSummary.sessionLabel || 'Arsip Ujian';
           pin = String(archiveSummary.pin || '');
+          packId = String(archiveSummary.packId || 'sq_pack1');
+          startTs = Number(archiveSummary.examStartedAt) || 1;
         }
-        // Hubungkan juga dengan sesi live jika masih terbuka dengan PIN yang sama
         if (pin) {
           liveSess = getHostSessionByPin(pin);
           if (liveSess && liveSess.room && Array.isArray(liveSess.room.players)) {
+            roomQuestions = liveSess.room.questions || [];
             livePlayer = liveSess.room.players.find(p => p && (p.id === st.playerId || (entry && entry.nim && p.nim === entry.nim))) || null;
           }
         }
+        const canonicalQs = getCanonicalQuestionsForContext(roomQuestions, packId);
+        const hasIsianPack = canonicalQs.some(q => getQuestionType(q) === 'isian');
+        targetList = archiveEntries.filter(e => e && (e.submitted || getIsianResponseCount(e) > 0 || hasIsianPack));
       } else {
         liveSess = (st.pin ? getHostSessionByPin(st.pin) : null) || getActiveHostSession();
         const targetRoom = (liveSess && liveSess.room) ? liveSess.room : App.room;
@@ -12218,12 +12504,17 @@
         maxScore = scoring.maxScore;
         sessionLabel = (liveSess && liveSess.label) || 'Sesi Aktif';
         pin = String((targetRoom && targetRoom.pin) || '');
+        packId = String((targetRoom && targetRoom.packId) || 'sq_pack1');
+        startTs = Number((targetRoom && targetRoom.questionStartTime) || 1);
+        roomQuestions = (targetRoom && targetRoom.questions) || [];
+
+        const canonicalQs = getCanonicalQuestionsForContext(roomQuestions, packId);
+        const hasIsianPack = canonicalQs.some(q => getQuestionType(q) === 'isian');
         const sortedLive = getSortedPlayers(targetRoom.players || []);
-        targetList = sortedLive.filter(p => p && (p.submitted || getIsianResponseCount(p) > 0));
+        targetList = sortedLive.filter(p => p && (p.submitted || getIsianResponseCount(p) > 0 || hasIsianPack));
         livePlayer = (targetRoom.players || []).find(p => p && p.id === st.playerId) || null;
         entry = livePlayer;
 
-        // Hubungkan juga dengan arsip permanen jika sudah tersimpan di cache
         if (liveSess) {
           resultId = getSessionExamResultId(liveSess);
           archiveSummary = (App.examResults && Array.isArray(App.examResults.list))
@@ -12237,6 +12528,27 @@
       }
 
       if (!entry) return null;
+
+      const canonicalQs = getCanonicalQuestionsForContext(roomQuestions, packId);
+      const hydrated = hydrateIsianEntryTranscript(entry, canonicalQs, {
+        objPoints,
+        isianPoints,
+        pin,
+        startTs
+      });
+      if (hydrated) {
+        if (livePlayer && livePlayer !== entry) {
+          livePlayer.isianResponses = { ...entry.isianResponses };
+          if (typeof entry.objCorrectCount === 'number') livePlayer.objCorrectCount = entry.objCorrectCount;
+          if (typeof entry._legacyAutoIsianCount === 'number') livePlayer._legacyAutoIsianCount = entry._legacyAutoIsianCount;
+        }
+        if (archiveEntry && archiveEntry !== entry) {
+          archiveEntry.isianResponses = { ...entry.isianResponses };
+          if (typeof entry.objCorrectCount === 'number') archiveEntry.objCorrectCount = entry.objCorrectCount;
+          if (typeof entry._legacyAutoIsianCount === 'number') archiveEntry._legacyAutoIsianCount = entry._legacyAutoIsianCount;
+        }
+      }
+
       return {
         source: st.source,
         entry,
@@ -12304,12 +12616,23 @@
         ctx.objPoints,
         ctx.isianPoints
       );
+      const nowMs = Date.now();
+      const targetSubmittedAt = Number(ctx.entry.submittedAt) || nowMs;
+
+      markLocalIsianGradeLock(ctx.pin, ctx.entry.id, nextOverrides);
+      if (ctx.livePlayer && ctx.livePlayer.id) {
+        markLocalIsianGradeLock(ctx.pin, ctx.livePlayer.id, nextOverrides);
+      }
 
       // 1. Mutasi entri utama
       ctx.entry.isianOverrides = { ...nextOverrides };
       ctx.entry.objCorrectCount = stats.objCorrectCount;
       ctx.entry.correctCount = stats.correctCount;
       ctx.entry.score = stats.score;
+      if (!ctx.entry.submitted) {
+        ctx.entry.submitted = true;
+        ctx.entry.submittedAt = targetSubmittedAt;
+      }
 
       // 2. Sinkronkan ke live player jika terhubung
       if (ctx.livePlayer && ctx.livePlayer !== ctx.entry) {
@@ -12317,6 +12640,11 @@
         ctx.livePlayer.objCorrectCount = stats.objCorrectCount;
         ctx.livePlayer.correctCount = stats.correctCount;
         ctx.livePlayer.score = stats.score;
+        ctx.livePlayer.isianResponses = { ...(ctx.entry.isianResponses || {}) };
+        if (!ctx.livePlayer.submitted) {
+          ctx.livePlayer.submitted = true;
+          ctx.livePlayer.submittedAt = targetSubmittedAt;
+        }
       }
 
       // 3. Sinkronkan ke arsip riwayat nilai jika terhubung
@@ -12327,6 +12655,11 @@
         ctx.archiveEntry.objCorrectCount = stats.objCorrectCount;
         ctx.archiveEntry.correctCount = stats.correctCount;
         ctx.archiveEntry.score = stats.score;
+        ctx.archiveEntry.isianResponses = { ...(ctx.entry.isianResponses || {}) };
+        if (!ctx.archiveEntry.submitted) {
+          ctx.archiveEntry.submitted = true;
+          ctx.archiveEntry.submittedAt = targetSubmittedAt;
+        }
       }
       if (ctx.archiveSummary && Array.isArray(ctx.archiveEntries) && ctx.archiveEntries.length > 0) {
         ctx.archiveEntries.sort((a, b) => (b.score - a.score) || (b.correctCount - a.correctCount) || String(a.name || '').localeCompare(String(b.name || ''), 'id'));
@@ -12337,9 +12670,14 @@
           : 0;
         ctx.archiveSummary.highestScore = nextHigh;
         ctx.archiveSummary.averageScore = nextAvg;
+        ctx.archiveSummary.submittedCount = ctx.archiveEntries.filter(e => e && e.submitted).length;
       }
 
-      // 4. Refresh UI secara instan (modal + layar belakang)
+      // 4. Simpan state lokal & refresh UI dengan mempertahankan posisi scroll modal
+      saveHostRoomState({ skipCloudSync: true });
+      const prevScrollEl = document.getElementById('isian-review-scroll-body');
+      const savedScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
+
       if (App.screen === 'HOST_QUESTION') {
         updateHostMonitorUI();
         renderIsianReviewModal();
@@ -12347,43 +12685,72 @@
         render();
       }
 
-      // 5. Persist ke Firestore (liveRooms & permanent hostWorkspaces/examResults)
+      const nextScrollEl = document.getElementById('isian-review-scroll-body');
+      if (nextScrollEl && savedScrollTop > 0) {
+        nextScrollEl.scrollTop = savedScrollTop;
+      }
+
+      // 5. Persist ke Firestore (liveRooms & permanent hostWorkspaces/examResults) + deteksi kegagalan
       const fb = window.QuranCbtFirebase;
-      const syncTasks = [];
+      const syncJobs = [];
       if (ctx.liveSess && ctx.livePlayer && ctx.liveSess.room && ctx.liveSess.room.pin) {
         broadcastEvent('ROOM_SYNC', ctx.liveSess.room);
         if (fb && fb.isLiveHostReady()) {
-          syncTasks.push(
+          syncJobs.push(
             fb.hostUpdateLivePlayerIsianGrading(ctx.liveSess.room.pin, ctx.livePlayer.id, {
               score: stats.score,
               correctCount: stats.correctCount,
               objCorrectCount: stats.objCorrectCount,
-              isianOverrides: nextOverrides
+              isianOverrides: nextOverrides,
+              isianResponses: ctx.entry.isianResponses || {},
+              submitted: Boolean(ctx.entry.submitted),
+              submittedAt: targetSubmittedAt,
+              answeredCount: Math.max(0, Number(ctx.entry.answeredCount) || 0)
             })
           );
         }
-        // Jika arsip permanen belum dimuat/ada di cache, pastikan langsung terarsip dengan nilai & koreksi terbaru
         if (!ctx.archiveSummary || !ctx.archiveEntry) {
           archiveSessionExamResultToCloud(ctx.liveSess, { immediate: true });
         }
       }
-      if (ctx.archiveSummary && ctx.archiveEntry && fb && typeof fb.hostUpdateExamResultEntryGrading === 'function' && fb.hasHostWorkspace()) {
-        syncTasks.push(
-          fb.hostUpdateExamResultEntryGrading(ctx.archiveSummary.id, ctx.archiveEntry.id, {
-            score: stats.score,
-            correctCount: stats.correctCount,
-            objCorrectCount: stats.objCorrectCount,
-            isianOverrides: nextOverrides,
-            averageScore: nextAvg,
-            highestScore: nextHigh
-          })
-        );
+
+      if (ctx.archiveSummary && ctx.archiveEntry && fb && fb.hasHostWorkspace()) {
+        if (typeof fb.hostUpdateExamResultEntryGrading === 'function') {
+          syncJobs.push(
+            fb.hostUpdateExamResultEntryGrading(ctx.archiveSummary.id, ctx.archiveEntry.id, {
+              score: stats.score,
+              correctCount: stats.correctCount,
+              objCorrectCount: stats.objCorrectCount,
+              isianOverrides: nextOverrides,
+              isianResponses: ctx.entry.isianResponses || {},
+              submitted: Boolean(ctx.entry.submitted),
+              submittedAt: targetSubmittedAt,
+              answeredCount: Math.max(0, Number(ctx.entry.answeredCount) || 0),
+              averageScore: nextAvg,
+              highestScore: nextHigh
+            }).then(async (ok) => {
+              if (!ok && typeof fb.saveHostExamResult === 'function' && Array.isArray(ctx.archiveEntries) && ctx.archiveEntries.length > 0) {
+                return await fb.saveHostExamResult(ctx.archiveSummary, ctx.archiveEntries);
+              }
+              return ok;
+            })
+          );
+        } else if (typeof fb.saveHostExamResult === 'function' && Array.isArray(ctx.archiveEntries) && ctx.archiveEntries.length > 0) {
+          syncJobs.push(fb.saveHostExamResult(ctx.archiveSummary, ctx.archiveEntries));
+        }
       }
 
-      if (syncTasks.length > 0) {
-        Promise.all(syncTasks).catch((err) => {
-          console.warn('Peringatan sinkronisasi koreksi isian ke cloud:', err);
-        });
+      if (syncJobs.length > 0) {
+        Promise.all(syncJobs)
+          .then((results) => {
+            if (results.some(ok => ok === false)) {
+              showToast('Koreksi tercatat di layar, namun gagal tersimpan ke Cloud. Pastikan koneksi & akses Pengajar aktif.', 'warn');
+            }
+          })
+          .catch((err) => {
+            console.warn('Peringatan sinkronisasi koreksi isian ke cloud:', err);
+            showToast('Koreksi tercatat di layar, namun terjadi kendala saat menyimpan ke Cloud.', 'warn');
+          });
       }
 
       return stats;
@@ -12556,13 +12923,13 @@
           ` : ''}
 
           <!-- Daftar Jawaban Isian Mahasiswa -->
-          <div class="p-5 sm:p-6 overflow-y-auto space-y-3.5 flex-1 bg-slate-50/40">
+          <div id="isian-review-scroll-body" class="p-5 sm:p-6 overflow-y-auto space-y-3.5 flex-1 bg-slate-50/40">
             ${countAll === 0 ? `
               <div class="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
                 <p class="text-2xl">📝</p>
-                <h4 class="text-base font-extrabold text-slate-900">Belum Ada Transkrip Jawaban Isian</h4>
+                <h4 class="text-base font-extrabold text-slate-900">Tidak Ada Soal Isian pada Sesi Ini</h4>
                 <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
-                  Arsip ujian lama ini belum menyimpan teks jawaban isian per soal, atau paket soal tidak memiliki soal bertipe isian singkat. Pengumpulan ujian berikutnya akan otomatis merekam seluruh jawaban isian untuk dikoreksi di sini.
+                  Paket soal yang digunakan pada sesi ini tidak memiliki soal bertipe isian singkat (seluruh soal bertipe objektif).
                 </p>
               </div>
             ` : filteredItems.length === 0 ? `
@@ -12573,6 +12940,7 @@
                 </button>
               </div>
             ` : filteredItems.map((it) => {
+              const isianOrder = allItems.indexOf(it) + 1;
               const borderCls = it.hasOverride
                 ? (it.effectiveCorrect ? 'border-emerald-400 bg-emerald-50/30' : 'border-rose-300 bg-rose-50/30')
                 : (it.effectiveCorrect ? 'border-emerald-200 bg-white' : 'border-slate-200 bg-white');
@@ -12594,7 +12962,7 @@
                 <div class="rounded-2xl border-2 ${borderCls} p-4 sm:p-5 space-y-3 shadow-xs transition">
                   <div class="flex flex-wrap items-start justify-between gap-2">
                     <div class="flex items-center gap-2 flex-wrap">
-                      <span class="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black tabular-nums">Soal #${it.qIndex + 1}</span>
+                      <span class="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[11px] font-black tabular-nums">Isian #${isianOrder} · Soal #${it.qIndex + 1}</span>
                       ${statusBadge}
                       ${it.hasOverride ? `<span class="text-[11px] font-semibold text-slate-400">(Auto awal: ${it.autoCorrect ? 'Benar' : 'Salah'})</span>` : ''}
                     </div>
@@ -13651,6 +14019,10 @@
         };
       }
 
+      const summaryScoring = getRoomScoringConfig({
+        packId: summary && summary.packId,
+        totalQuestions: summary && summary.totalQuestions
+      });
       const rowsHtml = filtered.map((e, idx) => {
         const rankIdx = list.indexOf(e);
         const displayRank = rankIdx >= 0 ? rankIdx : idx;
@@ -13658,7 +14030,7 @@
         const scoreVal = roundScore2Client(e.score);
         const ans = Math.min(totalQ, Math.max(0, Number(e.answeredCount) || 0));
         const ovCount = getIsianOverrideCount(e);
-        const canGradeIsian = Boolean(e.submitted || getIsianResponseCount(e) > 0);
+        const canGradeIsian = Boolean(e.submitted || getIsianResponseCount(e) > 0 || summaryScoring.isianCount > 0 || Number(e.answeredCount) > 0);
         return `
           <tr class="hover:bg-slate-50 transition">
             <td class="py-3 px-2 sm:px-3 font-black whitespace-nowrap ${displayRank < 3 ? 'text-sm text-amber-600' : 'text-slate-500'}">${rankBadge}</td>
@@ -16034,14 +16406,27 @@
               App.me.submitted = true;
               const scoring = getRoomScoringConfig(App.room);
               const totalQ = Math.max(1, foundRoom.totalQuestions || (Array.isArray(App.room.questions) ? App.room.questions.length : 0));
-              const corr = Number(existingRoomPlayer.correctCount) || 0;
+              const graded = recomputeIsianGradingStats(existingRoomPlayer, scoring.objPoints, scoring.isianPoints);
+              const objTotalCount = scoring.objCount || Math.max(0, totalQ - (graded.isianTotal || scoring.isianCount || 0));
+              const isianTotalCount = graded.isianTotal || scoring.isianCount || 0;
               App.me.submittedStats = {
                 answeredCount: Number(existingRoomPlayer.answeredCount) || 0,
-                correctCount: corr,
+                correctCount: graded.correctCount,
+                objTotal: objTotalCount,
+                objCorrect: graded.objCorrectCount,
+                isianTotal: isianTotalCount,
+                isianCorrect: graded.isianCorrect,
+                objPoints: scoring.objPoints,
+                isianPoints: scoring.isianPoints,
+                exactPoints: graded.score,
+                score: graded.score,
                 totalQ,
                 nilai: getPlayerDisplayScore(existingRoomPlayer, App.room),
                 maxScore: scoring.maxScore,
-                remainingSec: Number(existingRoomPlayer.answerTimeLeft) || 0
+                remainingSec: Number(existingRoomPlayer.answerTimeLeft) || 0,
+                submittedAt: Number(existingRoomPlayer.submittedAt) || 0,
+                isianResponses: (existingRoomPlayer.isianResponses && typeof existingRoomPlayer.isianResponses === 'object') ? existingRoomPlayer.isianResponses : {},
+                isianOverrides: (existingRoomPlayer.isianOverrides && typeof existingRoomPlayer.isianOverrides === 'object') ? existingRoomPlayer.isianOverrides : {}
               };
             } else if (existingRoomPlayer) {
               mergeCloudDraftIntoStudentState(existingRoomPlayer);

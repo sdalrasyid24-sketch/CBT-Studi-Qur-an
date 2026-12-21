@@ -2080,22 +2080,49 @@ class QuranCbtFirebaseBridge {
       correctCount: number;
       objCorrectCount: number;
       isianOverrides: Record<string, boolean>;
+      isianResponses?: Record<string, IsianResponseItem>;
+      submitted?: boolean;
+      submittedAt?: number;
+      answeredCount?: number;
     }
   ): Promise<boolean> {
     if (!PIN_CLEAN_REGEX.test(pin)) return false;
     const safeId = sanitizeId(playerId, 64, 'p');
     return this.enqueueLiveWrite(async () => {
+      const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
+      try {
+        const pSnap = await getDoc(pRef);
+        if (!pSnap.exists()) {
+          // Peserta simulasi / lokal tidak selalu memiliki dokumen liveRooms; biarkan arsip workspace yang menyimpan
+          return true;
+        }
+      } catch (readErr) {
+        console.warn(`Gagal memeriksa dokumen peserta liveRooms/${pin}/players/${safeId}:`, readErr);
+      }
+
       const batch = writeBatch(db);
       const authorized = await this.attachHostAuthUpdate(batch, pin);
       if (!authorized) return false;
-      const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
-      batch.update(pRef, {
+      const updateData: Record<string, unknown> = {
         score: roundScore2(payload.score),
         correctCount: Math.max(0, Math.min(200, Math.floor(Number(payload.correctCount) || 0))),
         objCorrectCount: Math.max(0, Math.min(200, Math.floor(Number(payload.objCorrectCount) || 0))),
         isianOverrides: sanitizeIsianOverrides(payload.isianOverrides),
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (payload.isianResponses && typeof payload.isianResponses === 'object') {
+        updateData.isianResponses = sanitizeIsianResponses(payload.isianResponses);
+      }
+      if (typeof payload.submitted === 'boolean') {
+        updateData.submitted = payload.submitted;
+      }
+      if (typeof payload.submittedAt === 'number' && payload.submittedAt > 0) {
+        updateData.submittedAt = Math.max(0, Math.floor(payload.submittedAt));
+      }
+      if (typeof payload.answeredCount === 'number' && payload.answeredCount >= 0) {
+        updateData.answeredCount = Math.max(0, Math.min(200, Math.floor(payload.answeredCount)));
+      }
+      batch.update(pRef, updateData);
       try {
         await batch.commit();
         return true;
@@ -4240,6 +4267,10 @@ class QuranCbtFirebaseBridge {
       correctCount: number;
       objCorrectCount: number;
       isianOverrides: Record<string, boolean>;
+      isianResponses?: Record<string, IsianResponseItem>;
+      submitted?: boolean;
+      submittedAt?: number;
+      answeredCount?: number;
       averageScore: number;
       highestScore: number;
     }
@@ -4254,15 +4285,32 @@ class QuranCbtFirebaseBridge {
       try {
         const resRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId);
         const entryRef = doc(db, 'hostWorkspaces', wsId, 'examResults', safeResultId, 'entries', safeEntryId);
+        const [resSnap, entrySnap] = await Promise.all([getDoc(resRef), getDoc(entryRef)]);
+        if (!resSnap.exists() || !entrySnap.exists()) {
+          return false;
+        }
         const batch = writeBatch(db);
         if (!(await this.attachWorkspaceAuthUpdate(batch))) return false;
-        batch.update(entryRef, {
+        const entryUpdate: Record<string, unknown> = {
           score: roundScore2(payload.score),
           correctCount: Math.max(0, Math.min(200, Math.floor(Number(payload.correctCount) || 0))),
           objCorrectCount: Math.max(0, Math.min(200, Math.floor(Number(payload.objCorrectCount) || 0))),
           isianOverrides: sanitizeIsianOverrides(payload.isianOverrides),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (payload.isianResponses && typeof payload.isianResponses === 'object') {
+          entryUpdate.isianResponses = sanitizeIsianResponses(payload.isianResponses);
+        }
+        if (typeof payload.submitted === 'boolean') {
+          entryUpdate.submitted = payload.submitted;
+        }
+        if (typeof payload.submittedAt === 'number' && payload.submittedAt > 0) {
+          entryUpdate.submittedAt = Math.max(0, Math.floor(payload.submittedAt));
+        }
+        if (typeof payload.answeredCount === 'number' && payload.answeredCount >= 0) {
+          entryUpdate.answeredCount = Math.max(0, Math.min(200, Math.floor(payload.answeredCount)));
+        }
+        batch.update(entryRef, entryUpdate);
         batch.update(resRef, {
           averageScore: roundScore2(payload.averageScore),
           highestScore: roundScore2(payload.highestScore),
