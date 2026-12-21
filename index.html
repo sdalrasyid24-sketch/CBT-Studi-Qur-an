@@ -9617,15 +9617,15 @@
             console.warn('Retry daftar peserta ke Cloud tertunda:', retryJoinErr);
           }
         }
-        // Saat Firestore real-time aktif dan ujian sudah berjalan, cukup andalkan onSnapshot
-        if (App.me.usingFirestore && App.screen !== 'PLAYER_LOBBY' && !App.me.cloudJoinPending) {
+        // Saat Firestore real-time aktif dan pendaftaran sudah selesai, andalkan onSnapshot penuh (0 read polling!)
+        if (App.me.usingFirestore && !App.me.cloudJoinPending) {
           return;
         }
         try {
-          // 1. Cek Cloud Firestore jika sudah tersedia (termasuk jika Host baru selesai publish ke Cloud)
+          // 1. Cek Cloud Firestore jika belum tersambung real-time (termasuk jika Host baru selesai publish ke Cloud)
           const fb = window.QuranCbtFirebase;
           if (fb && typeof fb.playerLookupRoom === 'function') {
-            const cloudRoom = await fb.playerLookupRoom(pin).catch(() => null);
+            const cloudRoom = await fb.playerLookupRoom(pin, App.me.id || '').catch(() => null);
             if (cloudRoom && App.role === 'PLAYER' && App.me.enteredPin === pin) {
               const wasUsingFs = App.me.usingFirestore;
               if (!wasUsingFs) {
@@ -9687,7 +9687,7 @@
             }
           }
         } catch (err) {}
-      }, 2500);
+      }, 5000);
     }
 
     function bindStudentFirestoreRoom(pin) {
@@ -9804,7 +9804,8 @@
           if (App.role === 'PLAYER' && App.me.enteredPin === pin) {
             forceKickPlayerToLanding(reason);
           }
-        }
+        },
+        App.me.id || ''
       );
     }
 
@@ -10024,11 +10025,12 @@
 
         if (submitBtn) submitBtn.textContent = 'Menghubungkan ke Ruang Ujian...';
 
+        const studentPlayerIdLookup = 'nim_' + cleanNim.toLowerCase().replace(/[^a-z0-9_-]/g, '_').slice(0, 56);
         // Ambil ruang CBT sesuai PIN wajib (Cloud Firestore -> Express -> localStorage)
         const fb = window.QuranCbtFirebase || await waitForFirebaseBridge(2500);
         if (fb) {
           try {
-            const cloudRoom = await fb.playerLookupRoom(targetPin);
+            const cloudRoom = await fb.playerLookupRoom(targetPin, studentPlayerIdLookup);
             if (cloudRoom) {
               foundRoom = cloudRoom;
               viaFirestore = true;
@@ -10504,8 +10506,13 @@
       if (!pin || !playerId) return;
       const count = getStudentAnsweredCount();
       const draftState = buildStudentDraftSyncPayload();
+      const nextSig = `${pin}|${count}|${JSON.stringify(draftState)}`;
+      if (App.me.lastSyncedDraftSig === nextSig) return;
+      App.me.lastSyncedDraftSig = nextSig;
       if (App.me.usingFirestore && window.QuranCbtFirebase) {
-        window.QuranCbtFirebase.playerUpdateProgress(pin, playerId, count, draftState).catch(() => {});
+        window.QuranCbtFirebase.playerUpdateProgress(pin, playerId, count, draftState).catch(() => {
+          if (App.me.lastSyncedDraftSig === nextSig) App.me.lastSyncedDraftSig = '';
+        });
       } else {
         broadcastEvent('PLAYER_PROGRESS', {
           pin,
@@ -10708,7 +10715,7 @@
       App.me.progressSyncTimer = setTimeout(() => {
         App.me.progressSyncTimer = null;
         flushStudentDraftProgressNow();
-      }, 1500);
+      }, 4500);
     }
 
     function playerOpenNavPopup(filterMode) {
@@ -14719,44 +14726,20 @@
                 <span class="w-2.5 h-2.5 rounded-full bg-teal-600 animate-pulse shrink-0"></span>
                 <span>Menunggu Dosen menekan Mulai Ujian (seluruh soal akan langsung terbuka)...</span>
               </div>
-              <span class="inline-flex items-center px-3 py-1 rounded-xl bg-teal-50 border border-teal-200 font-black text-teal-800 tabular-nums shrink-0 w-fit">
-                ${players.length} Peserta
+              <span class="inline-flex items-center px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 font-black text-emerald-800 shrink-0 w-fit">
+                ✓ Terdaftar di Ruang
               </span>
             </div>
           </div>
 
-          <!-- Daftar Lengkap Semua Mahasiswa di Ruang Tunggu (Real-Time) -->
-          <div class="glass-card rounded-3xl p-4 sm:p-6 space-y-3.5">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <h3 class="font-black text-base sm:text-lg text-slate-900">Mahasiswa di Ruang Ujian</h3>
-                <p class="text-[11px] sm:text-xs text-slate-500">Begitu ujian dimulai, Anda bebas mengerjakan soal mana saja dan melewati soal yang sulit.</p>
-              </div>
-              <span class="px-3 py-1 rounded-xl bg-teal-700 text-white font-black text-xs sm:text-sm tabular-nums shrink-0">
-                ${players.length} Online
-              </span>
-            </div>
-
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3 max-h-[46dvh] sm:max-h-[360px] overflow-y-auto pr-0.5">
-              ${players.map((p, idx) => {
-                const isMe = p.id === App.me.id;
-                return `
-                  <div class="flex items-center gap-2.5 p-2.5 sm:p-3 rounded-2xl border transition animate-pop ${isMe ? 'bg-teal-50 border-teal-400 shadow-sm' : 'bg-slate-50 border-slate-200'}">
-                    <span class="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br ${p.avatar.bg} flex items-center justify-center text-xl sm:text-2xl shrink-0 shadow-sm">
-                      ${p.avatar.emoji}
-                    </span>
-                    <div class="min-w-0 flex-1 text-left">
-                      <p class="font-extrabold text-xs sm:text-sm text-slate-900 truncate">
-                        ${escapeHtml(p.name)}
-                      </p>
-                      <p class="text-[10px] sm:text-[11px] font-bold ${isMe ? 'text-teal-700' : 'text-slate-500'}">
-                        ${isMe ? 'Anda · #' + (idx + 1) : (p.isBot ? 'Uji Coba · #' + (idx + 1) : 'Mahasiswa · #' + (idx + 1))}
-                      </p>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
+          <!-- Panduan Singkat Sebelum Ujian Dimulai -->
+          <div class="glass-card rounded-3xl p-4 sm:p-6 space-y-3">
+            <h3 class="font-black text-base sm:text-lg text-slate-900">Petunjuk Pengerjaan Ujian CBT</h3>
+            <ul class="space-y-2 text-xs sm:text-sm text-slate-600 list-disc pl-5">
+              <li>Begitu Dosen memulai sesi, seluruh soal langsung terbuka dan Anda bebas berpindah nomor soal kapan saja.</li>
+              <li>Setiap jawaban tersimpan otomatis; jika sinyal terputus atau aplikasi sempat tertutup, Anda dapat login kembali dan langsung melanjutkan dari jawaban terakhir.</li>
+              <li>Jangan lupa menekan tombol <strong>Kumpulkan Ujian</strong> setelah selesai, atau jawaban akan terekap otomatis saat waktu habis.</li>
+            </ul>
           </div>
         </div>
       `;
@@ -15990,7 +15973,7 @@
           let viaFirestore = false;
           if (fb) {
             try {
-              const cloudRoom = await fb.playerLookupRoom(targetPin);
+              const cloudRoom = await fb.playerLookupRoom(targetPin, studentPlayerId);
               if (cloudRoom) {
                 foundRoom = cloudRoom;
                 viaFirestore = true;

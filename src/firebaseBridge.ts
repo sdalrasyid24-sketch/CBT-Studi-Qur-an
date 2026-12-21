@@ -2124,7 +2124,7 @@ class QuranCbtFirebaseBridge {
     });
   }
 
-  async playerLookupRoom(pin: string): Promise<LiveRoomStatePayload | null> {
+  async playerLookupRoom(pin: string, playerId?: string): Promise<LiveRoomStatePayload | null> {
     if (!PIN_CLEAN_REGEX.test(pin)) return null;
     const roomPath = `liveRooms/${pin}`;
     try {
@@ -2133,17 +2133,19 @@ class QuranCbtFirebaseBridge {
       const room = firestoreDocToLiveRoom(snap.data() as Record<string, unknown>);
       if (room.phase === 'CLOSED') return null;
 
-      try {
-        const playersQuery = query(
-          collection(db, 'liveRooms', pin, 'players'),
-          where('pin', '==', pin)
-        );
-        const playersSnap = await getDocs(playersQuery);
-        room.players = playersSnap.docs.map((d) =>
-          firestoreDocToLivePlayer(d.id, d.data() as Record<string, unknown>, room.currentQIndex)
-        );
-      } catch (playersErr) {
-        console.warn('LiveRoom players initial list fallback:', playersErr);
+      // Hemat kuota Firestore: hanya baca dokumen milik mahasiswa yang bersangkutan (1 read, bukan seluruh peserta)
+      if (playerId && String(playerId).trim()) {
+        try {
+          const safePlayerId = sanitizeId(String(playerId), 64, 'p');
+          const pSnap = await getDoc(doc(db, 'liveRooms', pin, 'players', safePlayerId));
+          room.players = pSnap.exists()
+            ? [firestoreDocToLivePlayer(pSnap.id, pSnap.data() as Record<string, unknown>, room.currentQIndex)]
+            : [];
+        } catch (playerErr) {
+          console.warn('LiveRoom single player lookup fallback:', playerErr);
+          room.players = [];
+        }
+      } else {
         room.players = [];
       }
       return room;
@@ -2804,7 +2806,8 @@ class QuranCbtFirebaseBridge {
     pin: string,
     onRoomChanged: (room: LiveRoomStatePayload) => void,
     onPlayersChanged: (players: LiveRoomPlayerPayload[]) => void,
-    onClosed: (reason: string) => void
+    onClosed: (reason: string) => void,
+    playerId?: string
   ): void {
     this.stopStudentLiveRoomListeners();
     if (!PIN_CLEAN_REGEX.test(pin)) return;
@@ -2831,9 +2834,32 @@ class QuranCbtFirebaseBridge {
       }
     );
 
+    // Hemat kuota real-time ~99%: mahasiswa hanya menyimak dokumen dirinya sendiri (1 doc, bukan seluruh peserta kelas)
+    if (playerId && String(playerId).trim()) {
+      const safePlayerId = sanitizeId(String(playerId), 64, 'p');
+      const selfUnsub = onSnapshot(
+        doc(db, 'liveRooms', pin, 'players', safePlayerId),
+        (snap) => {
+          if (!snap.exists()) {
+            onPlayersChanged([]);
+            return;
+          }
+          onPlayersChanged([
+            firestoreDocToLivePlayer(snap.id, snap.data() as Record<string, unknown>, latestQIndex),
+          ]);
+        },
+        (error) => {
+          console.error('LiveRoom student self listener error:', error);
+        }
+      );
+      this.studentLiveUnsubs.push(roomUnsub, selfUnsub);
+      return;
+    }
+
     const playersQuery = query(
       collection(db, 'liveRooms', pin, 'players'),
-      where('pin', '==', pin)
+      where('pin', '==', pin),
+      limit(200)
     );
     const playersUnsub = onSnapshot(
       playersQuery,
