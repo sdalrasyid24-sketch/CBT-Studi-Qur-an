@@ -9607,8 +9607,18 @@
           stopStudentRoomFallbackPoll();
           return;
         }
+        // Jika pendaftaran awal ke Cloud tertunda karena jaringan, coba ulang otomatis di latar belakang
+        if (App.me.cloudJoinPending && App.me.cloudJoinPayload && window.QuranCbtFirebase && typeof window.QuranCbtFirebase.playerJoinRoom === 'function') {
+          try {
+            await window.QuranCbtFirebase.playerJoinRoom(pin, App.me.cloudJoinPayload);
+            App.me.cloudJoinPending = false;
+            App.me.cloudJoinPayload = null;
+          } catch (retryJoinErr) {
+            console.warn('Retry daftar peserta ke Cloud tertunda:', retryJoinErr);
+          }
+        }
         // Saat Firestore real-time aktif dan ujian sudah berjalan, cukup andalkan onSnapshot
-        if (App.me.usingFirestore && App.screen !== 'PLAYER_LOBBY') {
+        if (App.me.usingFirestore && App.screen !== 'PLAYER_LOBBY' && !App.me.cloudJoinPending) {
           return;
         }
         try {
@@ -10139,8 +10149,13 @@
         if (viaFirestore && window.QuranCbtFirebase) {
           try {
             await window.QuranCbtFirebase.playerJoinRoom(targetPin, fullPlayerObj);
+            App.me.cloudJoinPending = false;
+            App.me.cloudJoinPayload = null;
           } catch (joinErr) {
-            showToast('Gagal mendaftarkan peserta ke ruang Cloud. Mencoba jalur alternatif...', 'warn');
+            console.warn('Gagal mendaftarkan peserta ke ruang Cloud:', joinErr);
+            App.me.cloudJoinPending = true;
+            App.me.cloudJoinPayload = fullPlayerObj;
+            showToast('Koneksi Cloud sedang melambat. Pendaftaran peserta diteruskan via jalur cadangan & akan otomatis disinkronkan.', 'warn');
           }
         }
         broadcastEvent('PLAYER_JOIN', {

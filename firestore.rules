@@ -25,11 +25,14 @@ service cloud.firestore {
     }
 
     function isVerifiedSignedIn() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
     }
 
     function isBootstrappedAdmin() {
       return isVerifiedSignedIn() &&
+        'email' in request.auth.token &&
         request.auth.token.email == 'sdalrasyid24@gmail.com';
     }
 
@@ -1073,8 +1076,8 @@ service cloud.firestore {
             get(/databases/$(database)/documents/liveRooms/$(pin)).data.phase == 'QUESTION'
           ) &&
           (
-            isVerifiedRoomHost(pin) ||
-            isFreshStudentJoin(incoming())
+            isFreshStudentJoin(incoming()) ||
+            isVerifiedRoomHost(pin)
           );
 
         allow update: if isValidPin(pin) &&

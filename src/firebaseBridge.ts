@@ -9,6 +9,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -31,16 +32,20 @@ import {
 } from './firebase';
 import * as XLSX from 'xlsx';
 
-async function withOfflineRetry<T>(task: () => Promise<T>): Promise<T> {
-  try {
-    return await task();
-  } catch (err) {
-    if (isTransientOfflineError(err)) {
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      await recoverFirestoreNetwork();
+async function withOfflineRetry<T>(task: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
       return await task();
+    } catch (err) {
+      if (isTransientOfflineError(err) && attempt < maxRetries) {
+        attempt += 1;
+        await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 750 : 1500));
+        await recoverFirestoreNetwork();
+        continue;
+      }
+      throw err;
     }
-    throw err;
   }
 }
 
@@ -2158,14 +2163,34 @@ class QuranCbtFirebaseBridge {
     const pRef = doc(db, 'liveRooms', pin, 'players', safeId);
     try {
       await withOfflineRetry(async () => {
-        const existing = await getDoc(pRef);
-        if (existing.exists()) {
-          return;
+        try {
+          const existing = await getDoc(pRef);
+          if (existing.exists()) {
+            return;
+          }
+        } catch (readErr) {
+          // Jika pembacaan awal terkendala cache/jaringan sementara, lanjutkan mencoba pendaftaran langsung
+          if (!isTransientOfflineError(readErr)) {
+            console.warn(`Pengecekan awal peserta ${pPath} dilewati:`, readErr);
+          }
         }
-        await setDoc(
-          pRef,
-          buildLivePlayerCreatePayload(pin, { ...player, isBot: false })
-        );
+        try {
+          await setDoc(
+            pRef,
+            buildLivePlayerCreatePayload(pin, { ...player, isBot: false })
+          );
+        } catch (writeErr) {
+          // Jika dokumen peserta sebenarnya sudah terdaftar di server (race/cache lama), anggap berhasil
+          try {
+            const serverSnap = await getDocFromServer(pRef);
+            if (serverSnap.exists()) {
+              return;
+            }
+          } catch {
+            // Biarkan error asli dilempar ke penanganan di bawah
+          }
+          throw writeErr;
+        }
       });
     } catch (error) {
       if (isTransientOfflineError(error)) {
