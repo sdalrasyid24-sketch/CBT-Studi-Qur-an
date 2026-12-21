@@ -1581,7 +1581,7 @@ class QuranCbtFirebaseBridge {
     const user = auth.currentUser;
     if (!user) return;
     const safePackId = sanitizeId(packId, 64, 'pack');
-    if (safePackId === 'sq_pack1') return;
+    if (safePackId === 'sq_pack1' || safePackId === 'sq_pack_50') return;
     return this.enqueuePackWrite(async () => {
       try {
         const snap = await getDocs(collection(db, 'quizPacks', safePackId, 'questions'));

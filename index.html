@@ -1161,17 +1161,757 @@
 
     const SQ_UNIFIED_QUESTIONS = [...SQ_OBJEKTIF_60, ...SQ_ISIAN_10];
 
+    // =========================================================================
+    // PAKET SESI BARU: 50 SOAL (40 OBJEKTIF + 10 ISIAN SINGKAT) — MATERI 1–12
+    // Seluruh soal disusun baru & segar untuk sesi ujian tersendiri
+    // =========================================================================
+    const SQ_S2_OBJEKTIF_40 = [
+      // --- MATERI 1: Wahyu, Nuzul al-Qur'an & Ilham (4 soal) ---
+      {
+        id: 'sq50_obj_1',
+        type: 'mcq',
+        topic: 'Materi 1: Wahyu, Nuzul al-Qur\'an & Ilham',
+        arabic: 'وَمَا كَانَ لِبَشَرٍ أَنْ يُكَلِّمَهُ اللَّهُ إِلَّا وَحْيًا أَوْ مِنْ وَرَاءِ حِجَابٍ أَوْ يُرْسِلَ رَسُولًا (الشورى: ٥١)',
+        q: 'QS. al-Syura ayat 51 merinci tiga cara Allah menyampaikan wahyu kepada manusia pilihan. Manakah pasangan contoh peristiwa kenabian yang paling tepat untuk ketiga cara tersebut?',
+        options: [
+          'Dihujamkan ke hati/mimpi benar (Nabi Ibrahim AS), dari balik tabir (Nabi Musa AS di Bukit Thur), dan perantaraan Jibril (Nabi Muhammad SAW)',
+          'Semua nabi hanya menerima wahyu lewat perantaraan Malaikat Jibril, sedangkan mimpi benar tidak termasuk kategori wahyu kenabian',
+          'Dari balik tabir khusus bagi Nabi Muhammad SAW di Gua Hira, sedangkan perantaraan Jibril khusus bagi Nabi Musa AS di Mesir',
+          'Ketiga cara tersebut berlaku sama bagi para nabi dan para wali saleh sepanjang sejarah umat manusia'
+        ],
+        correct: 0,
+        explanation: 'QS. al-Syura: 51 menyebut tiga jalur wahyu kenabian: (1) wahyan (dihujamkan langsung ke hati atau ru\'ya shadiqah seperti perintah penyembelihan pada Nabi Ibrahim AS), (2) dari balik tabir (Nabi Musa AS), dan (3) mengutus malaikat Jibril (jalur utama penurunan al-Qur\'an).'
+      },
+      {
+        id: 'sq50_obj_2',
+        type: 'mcq',
+        topic: 'Materi 1: Wahyu, Nuzul al-Qur\'an & Ilham',
+        arabic: 'القُرْآنُ الكَرِيمُ وَالحَدِيثُ القُدْسِيُّ',
+        q: 'Baik al-Qur\'an maupun Hadis Qudsi sama-sama bersumber dari Allah SWT. Manakah pembeda paling mendasar antara keduanya dalam kajian Ulumul Qur\'an?',
+        options: [
+          'Hadis Qudsi diriwayatkan secara mutawatir seluruhnya seperti al-Qur\'an, tetapi tidak memuat pesan akhlak dan ibadah',
+          'Al-Qur\'an lafal dan maknanya dari Allah, bernilai mukjizat, mutawatir, dan dibaca dalam shalat; Hadis Qudsi maknanya dari Allah namun tidak bernilai mukjizat dan tidak dibaca dalam shalat',
+          'Al-Qur\'an hanya diturunkan di Madinah melalui Jibril, sedangkan Hadis Qudsi seluruhnya diturunkan di Makkah melalui mimpi',
+          'Hadis Qudsi memiliki kedudukan hukum lebih tinggi daripada al-Qur\'an karena redaksinya lebih ringkas dan mudah dipahami'
+        ],
+        correct: 1,
+        explanation: 'Al-Qur\'an bersifat mukjizat, mutawatir qath\'i al-tsubut, lafal sekaligus maknanya dari Allah, dan ta\'abbudi (dibaca dalam shalat). Hadis Qudsi tidak bermukjizat, sanadnya ada yang shahih/hasan/dhaif, dan tidak sah dijadikan bacaan shalat.'
+      },
+      {
+        id: 'sq50_obj_3',
+        type: 'mcq',
+        topic: 'Materi 1: Wahyu, Nuzul al-Qur\'an & Ilham',
+        arabic: 'بَلْ هُوَ قُرْآنٌ مَجِيدٌ ۝ فِي لَوْحٍ مَحْفُوظٍ (البروج: ٢١–٢٢)',
+        q: 'Dalam konsep tiga tahap keberadaan dan penurunan al-Qur\'an (tanazzulat al-Qur\'an), manakah urutan kronologis yang dipegang mayoritas ulama Ulumul Qur\'an?',
+        options: [
+          'Baitul \'Izzah di langit dunia → Lauh Mahfuzh → turun sekaligus ke hati Nabi Muhammad SAW pada malam Lailatul Qadar',
+          'Turun berangsur kepada Nabi SAW terlebih dahulu → dikumpulkan di Baitul \'Izzah → ditulis di Lauh Mahfuzh setelah wafat Nabi',
+          'Keberadaan di Lauh Mahfuzh → diturunkan sekaligus ke Baitul \'Izzah di langit dunia → diturunkan berangsur-angsur kepada Nabi SAW lewat Jibril',
+          'Diturunkan langsung dari Lauh Mahfuzh kepada para sahabat secara berangsur tanpa melalui tahap Baitul \'Izzah menurut jumhur'
+        ],
+        correct: 2,
+        explanation: 'Jumhur ulama (merujuk riwayat Ibnu Abbas) memetakan tiga tahap: (1) Lauh Mahfuzh, (2) turun sekaligus ke Baitul \'Izzah di langit dunia pada Lailatul Qadar, dan (3) turun berangsur-angsur (munajjaman) kepada Nabi SAW melalui Jibril.'
+      },
+      {
+        id: 'sq50_obj_4',
+        type: 'mcq',
+        topic: 'Materi 1: Wahyu, Nuzul al-Qur\'an & Ilham',
+        arabic: 'آخِرُ مَا نَزَلَ مِنَ الْقُرْآنِ — أَوَّلُ مَا نَزَلَ',
+        q: 'Mengenai ayat pertama yang turun, jumhur ulama sepakat pada QS. al-\'Alaq: 1–5. Bagaimana ulama menjelaskan riwayat yang menyebut QS. al-Muddatstsir: 1–5 sebagai wahyu pertama?',
+        options: [
+          'Riwayat QS. al-Muddatstsir ditolak total karena dianggap bertentangan dengan hadis shahih tentang peristiwa Gua Hira',
+          'QS. al-\'Alaq: 1–5 adalah wahyu pertama secara mutlak (pengangkatan kenabian), sedangkan al-Muddatstsir adalah wahyu pertama pasca jeda wahyu (fatrah) untuk tugas dakwah kerasulan',
+          'QS. al-Muddatstsir sebenarnya turun lebih dahulu sebelum QS. al-\'Alaq, lalu urutannya dibalik saat kodifikasi mushaf',
+          'QS. al-Muddatstsir adalah ayat pertama di periode Madinah, sedangkan QS. al-\'Alaq adalah ayat pertama di periode Makkah'
+        ],
+        correct: 1,
+        explanation: 'Ulama mengompromikan riwayat tersebut: QS. al-\'Alaq: 1–5 merupakan awwalu ma nazala secara mutlak (nubuwwah), sementara QS. al-Muddatstsir: 1–5 adalah awal wahyu setelah fatratul wahyi sekaligus mandat risalah (dakwah terbuka).'
+      },
+
+      // --- MATERI 2: Makkiyyah & Madaniyyah (4 soal) ---
+      {
+        id: 'sq50_obj_5',
+        type: 'mcq',
+        topic: 'Materi 2: Makkiyyah & Madaniyyah',
+        arabic: 'السُّوَرُ المَكِّيَّةُ وَالمَدَنِيَّةُ: الِاسْتِثْنَاءَاتُ',
+        q: 'Sebuah surah dikategorikan "Surah Makkiyyah" meskipun di dalamnya terdapat beberapa ayat Madaniyyah (atau sebaliknya). Prinsip penamaan status sebuah surah menurut ulama Ulumul Qur\'an didasarkan pada...',
+        options: [
+          'Ayat terakhir saja yang menutup surah tersebut tanpa melihat mayoritas ayat di bagian awal dan tengahnya',
+          'Mayoritas ayat atau bagian pembuka surah (taghlib), sambil tetap mencatat ayat-ayat pengecualian (istitsna\'at) berdasarkan riwayat shahih',
+          'Panjang atau pendeknya jumlah kata dalam surah tersebut tanpa perlu melihat waktu turunnya sebelum atau sesudah hijrah',
+          'Keputusan ijtihad bebas setiap mufasir modern sesuai tema yang ingin ditonjolkan dalam penafsirannya'
+        ],
+        correct: 1,
+        explanation: 'Penamaan surah sebagai Makkiyyah atau Madaniyyah mengikuti kaidah taghlib (mayoritas/awal turunnya surah), sehingga dikenal kajian "al-mustatsna" (ayat Madaniyyah dalam surah Makkiyyah, dan sebaliknya).'
+      },
+      {
+        id: 'sq50_obj_6',
+        type: 'mcq',
+        topic: 'Materi 2: Makkiyyah & Madaniyyah',
+        arabic: 'المَنْهَجُ السَّمَاعِيُّ النَّقْلِيُّ وَالمَنْهَجُ القِيَاسِيُّ الِاجْتِهَادِيُّ',
+        q: 'Ulama menggunakan dua pendekatan untuk mengenali Makkiyyah dan Madaniyyah: Sima\'i-Naqli (riwayat) dan Qiyasi-Ijtihadi (ciri tekstual). Manakah pernyataan yang paling tepat mengenai hubungan keduanya?',
+        options: [
+          'Pendekatan Qiyasi lebih utama dan dapat membatalkan riwayat sahabat yang shahih apabila gaya bahasa ayat tampak pendek',
+          'Pendekatan Sima\'i-Naqli berbasis riwayat sahabat adalah fondasi primer, sedangkan Qiyasi menjadi alat bantu analisis ciri khas saat tidak ada riwayat spesifik',
+          'Keduanya hanya berlaku untuk surah-surah di Juz 30 karena surah panjang tidak memiliki riwayat kronologi turunnya',
+          'Nabi Muhammad SAW telah menuliskan daftar resmi Makkiyyah-Madaniyyah di pinggir mushaf sehingga metode Qiyasi tidak pernah dipakai'
+        ],
+        correct: 1,
+        explanation: 'Riwayat shahih sahabat/tabi\'in (sima\'i-naqli) adalah pijakan utama karena mereka menyaksikan langsung konteks turunnya wahyu; sementara kaidah qiyasi (ciri lafal/tema) berfungsi sebagai penguat/alat identifikasi turunan.'
+      },
+      {
+        id: 'sq50_obj_7',
+        type: 'mcq',
+        topic: 'Materi 2: Makkiyyah & Madaniyyah',
+        arabic: 'خَصَائِصُ الأُسْلُوبِ المَكِّيِّ وَالمَدَنِيِّ',
+        q: 'Mengapa ayat-ayat periode Makkah cenderung berirama kuat, pendek-padat, dan menekankan tauhid serta hari akhir, sedangkan ayat periode Madinah cenderung lebih panjang, tenang, dan rinci?',
+        options: [
+          'Karena pada periode Madinah para sekretaris wahyu telah memiliki kertas yang lebih lebar daripada kulit hewan di Makkah',
+          'Karena perubahan sosiologis-dakwah: di Makkah menghadapi penentangan keras akidah Quraisy, sedangkan di Madinah membangun tatanan masyarakat, hukum, dan dialog Ahli Kitab',
+          'Karena ayat-ayat Makkiyyah ditujukan hanya kepada anak-anak dan pemula agar mudah menghafal huruf hijaiyah',
+          'Karena seluruh tema tauhid telah selesai dan tidak pernah lagi disinggung sama sekali pada surah-surah Madaniyyah'
+        ],
+        correct: 1,
+        explanation: 'Perbedaan uslub Makkiyyah dan Madaniyyah mencerminkan balaghah (kesesuaian tutur dengan situasi audiens/muqtadha al-hal): penggugah kesadaran tauhid di Makkah vs konstruksi syariat sosial-kenegaraan di Madinah.'
+      },
+      {
+        id: 'sq50_obj_8',
+        type: 'mcq',
+        topic: 'Materi 2: Makkiyyah & Madaniyyah',
+        arabic: 'سُورَةُ الحَجِّ وَتَصْنِيفُهَا',
+        q: 'Dalam pengelompokan surah al-Qur\'an, QS. al-Hajj sering dicontohkan ulama sebagai surah yang unik karena...',
+        options: [
+          'Tidak mengandung satu pun ayat hukum ibadah maupun kisah nabi terdahulu dari awal hingga akhir surah',
+          'Memadukan secara seimbang banyak ayat Makkiyyah dan ayat Madaniyyah (malam/siang, safar/hadhar) sehingga ulama membahasnya secara khusus',
+          'Merupakan satu-satunya surah yang seluruh ayatnya diturunkan di luar jazirah Arab setelah Nabi SAW wafat',
+          'Seluruh ayatnya hanya berisi sumpah-sumpah pendek dengan makhluk tanpa menyertakan perintah syariat'
+        ],
+        correct: 1,
+        explanation: 'QS. al-Hajj masyhur di kalangan ulama Ulumul Qur\'an karena memuat campuran kaya antara ayat Makkiyyah dan Madaniyyah, ayat malam dan siang, ayat safar dan mukim, serta dua ayat sajdah.'
+      },
+
+      // --- MATERI 3: Asbab al-Nuzul (4 soal) ---
+      {
+        id: 'sq50_obj_9',
+        type: 'mcq',
+        topic: 'Materi 3: Asbab al-Nuzul',
+        arabic: 'مَا نَزَلَ ابْتِدَاءً وَمَا نَزَلَ بِسَبَبٍ',
+        q: 'Apakah setiap ayat di dalam al-Qur\'an wajib memiliki riwayat Asbab al-Nuzul khusus? Jawaban ilmiah yang tepat berdasarkan kajian Ulumul Qur\'an adalah...',
+        options: [
+          'Ya, seluruh 6.236 ayat al-Qur\'an pasti memiliki peristiwa pemicu spesifik; jika tidak ditemukan berarti riwayatnya hilang',
+          'Tidak; mayoritas ayat al-Qur\'an turun secara ibtida\'i (langsung sebagai petunjuk umum tanpa peristiwa pemicu), sementara sebagian lainnya turun karena sebab tertentu',
+          'Hanya ayat-ayat tentang kisah para nabi terdahulu yang memiliki Asbab al-Nuzul, sedangkan ayat hukum turun tanpa sebab',
+          'Hanya surah-surah yang diawali kata "Qul" yang tidak memerlukan Asbab al-Nuzul karena langsung berupa perintah berbicara'
+        ],
+        correct: 1,
+        explanation: 'Al-Qur\'an terbagi menjadi dua: ayat yang turun ibtida\'an (langsung sebagai hidayah, dan ini porsi terbanyak) serta ayat yang turun merespons peristiwa/pertanyaan aktual (memiliki Sabab al-Nuzul).'
+      },
+      {
+        id: 'sq50_obj_10',
+        type: 'mcq',
+        topic: 'Materi 3: Asbab al-Nuzul',
+        arabic: 'تَعَدُّدُ النَّازِلِ وَالسَّبَبُ وَاحِدٌ',
+        q: 'Ummu Salamah RA pernah bertanya mengapa perempuan tidak disebut secara eksplisit dalam ayat hijrah, lalu turun beberapa ayat terpisah (seperti QS. Ali \'Imran: 195, QS. al-Nisa\': 32, dan QS. al-Ahzab: 35). Fenomena ini dikenal sebagai...',
+        options: [
+          'Ta\'addud al-Asbab wa al-Nazil Wahid (banyak sebab untuk satu ayat yang sama)',
+          'Ta\'addud al-Nazil wa al-Sabab Wahid (satu peristiwa/pertanyaan memicu turunnya beberapa ayat berbeda)',
+          'Naskh al-Tilawah duna al-Hukm (penghapusan redaksi ayat tanpa menghapus hukumnya)',
+          'Takhshish al-\'Amm bi al-Qiyas (pembatasan makna umum melalui analogi fikih)'
+        ],
+        correct: 1,
+        explanation: 'Kasus pertanyaan Ummu Salamah RA adalah contoh klasik "ta\'addud al-nazil wa al-sabab wahid"—satu pertanyaan/sebab melatarbelakangi turunnya beberapa ayat di surah yang berbeda.'
+      },
+      {
+        id: 'sq50_obj_11',
+        type: 'mcq',
+        topic: 'Materi 3: Asbab al-Nuzul',
+        arabic: 'فَأَيْنَمَا تُوَلُّوا فَثَمَّ وَجْهُ اللَّهِ (البقرة: ١١٥)',
+        q: 'Tanpa melihat Asbab al-Nuzul, pembaca awam dapat menyalahpahami QS. al-Baqarah: 115 ("ke mana pun kamu menghadap, di sanalah wajah Allah") sebagai dalil bahwa menghadap kiblat saat shalat fardhu tidak wajib. Fungsi Asbab al-Nuzul di sini adalah...',
+        options: [
+          'Menunjukkan bahwa ayat tersebut turun tentang shalat sunnah di atas kendaraan musafir atau kondisi gelap bingung arah kiblat, bukan menggugurkan kewajiban kiblat shalat fardhu',
+          'Menghapus bacaan QS. al-Baqarah: 115 dari mushaf karena dianggap bertentangan dengan perintah menghadap Masjidil Haram',
+          'Membatasi berlakunya ayat tersebut hanya untuk penduduk Makkah sebelum peristiwa pemindahan kiblat ke Baitul Maqdis',
+          'Menguatkan pandangan bahwa setiap arah mata angin boleh dijadikan kiblat shalat fardhu dalam kondisi normal'
+        ],
+        correct: 0,
+        explanation: 'Salah satu faedah vital Asbab al-Nuzul adalah mencegah salah paham (daf\'u tawahhum al-hashr/al-ibahah mutlaqah): riwayat menunjukkan QS. al-Baqarah: 115 terkait rukhshah musafir di kendaraan atau mujtahid kiblat saat gelap.'
+      },
+      {
+        id: 'sq50_obj_12',
+        type: 'mcq',
+        topic: 'Materi 3: Asbab al-Nuzul',
+        arabic: 'كِتَابُ أَسْبَابِ النُّزُولِ لِلْوَاحِدِيِّ وَلُبَابُ النُّقُولِ لِلسُّيُوطِيِّ',
+        q: 'Ketika seorang mahasiswa meneliti riwayat Asbab al-Nuzul dari kitab-kitab klasik, ia menemukan satu riwayat bersanad shahih dari sahabat dan satu riwayat mursal/dhaif tanpa sanad jelas. Sikap kritis yang tepat adalah...',
+        options: [
+          'Menggabungkan keduanya secara setara karena setiap riwayat dalam kitab klasik pasti benar secara historis',
+          'Mengutamakan riwayat yang bersanad shahih dan tidak menjadikan riwayat dhaif/maudhu\' sebagai dasar penetapan sabab nuzul',
+          'Menolak keduanya lalu menyusun perkiraan sebab turunnya ayat berdasarkan logika sosial modern',
+          'Memilih riwayat yang paling panjang kisahnya meskipun perawinya dinilai lemah oleh ulama hadis'
+        ],
+        correct: 1,
+        explanation: 'Karena Asbab al-Nuzul bersifat naqli (fakta sejarah masa wahyu), verifikasi sanad (naqd al-sanad) mutlak diperlukan: riwayat shahih didahulukan, sedangkan riwayat dhaif/maudhu\' ditolak sebagai landasan.'
+      },
+
+      // --- MATERI 4: Sejarah Kodifikasi & Rasm al-Qur'an (4 soal) ---
+      {
+        id: 'sq50_obj_13',
+        type: 'mcq',
+        topic: 'Materi 4: Sejarah Kodifikasi & Rasm',
+        arabic: 'العَرْضَةُ الأَخِيرَةُ — شَهَادَةُ زَيْدِ بْنِ ثَابِتٍ',
+        q: 'Pada bulan Ramadhan terakhir sebelum wafatnya Rasulullah SAW, Malaikat Jibril menyimak bacaan al-Qur\'an Nabi SAW sebanyak dua kali (\'Ardhah Akhirah). Apa signifikansi sejarah peristiwa ini bagi kodifikasi al-Qur\'an?',
+        options: [
+          'Menjadi acuan final ayat-ayat yang tetap berlaku (tidak mansukh tilawahnya) serta penegasan akhir susunan ayat saat pengumpulan mushaf era Abu Bakar dan Utsman',
+          'Menjadi momen pertama kali ayat al-Qur\'an mulai ditulis di atas kertas papirus oleh seluruh penduduk Madinah',
+          'Menandai penghapusan seluruh bacaan dialek Quraisy dan penggantiannya dengan dialek penduduk Syam dan Irak',
+          'Menandai penetapan tanda harakat fathah, kasrah, dan dhammah secara permanen pada mushaf Nabi SAW'
+        ],
+        correct: 0,
+        explanation: '\'Ardhah Akhirah (simakan terakhir dua kali bersama Jibril, yang turut dihadiri Zaid bin Tsabit) memantapkan teks final al-Qur\'an yang tidak mansukh tilawahnya dan menjadi standar panitia kodifikasi.'
+      },
+      {
+        id: 'sq50_obj_14',
+        type: 'mcq',
+        topic: 'Materi 4: Sejarah Kodifikasi & Rasm',
+        arabic: 'مُقْتَرَحُ عُمَرَ بْنِ الخَطَّابِ بَعْدَ مَوْقِعَةِ اليَمَامَةِ',
+        q: 'Mengapa Khalifah Abu Bakar RA pada awalnya sempat ragu ketika Umar bin Khattab RA mengusulkan penghimpunan al-Qur\'an dalam satu shuhuf pasca Perang Yamamah?',
+        options: [
+          'Karena Abu Bakar RA menilai tidak ada lagi sahabat penghafal al-Qur\'an yang tersisa di Madinah setelah Perang Yamamah',
+          'Karena sikap kehati-hatian (wara\') Abu Bakar RA terhadap langkah yang belum pernah dilakukan Nabi SAW, sebelum akhirnya lapang dada melihat maslahat besar penjagaan wahyu',
+          'Karena Abu Bakar RA menginginkan mushaf hanya ditulis dalam dialek suku Khazraj dan menolak keterlibatan suku Quraisy',
+          'Karena Umar bin Khattab RA mengusulkan agar hadis-hadis Nabi SAW juga digabungkan ke dalam satu jilid bersama al-Qur\'an'
+        ],
+        correct: 1,
+        explanation: 'Abu Bakar RA semula bertanya: "Bagaimana aku melakukan sesuatu yang tidak dilakukan Rasulullah SAW?" Umar RA terus meyakinkan bahwa hal itu adalah kebaikan besar (maslahah mursalah) demi menyelamatkan al-Qur\'an pasca gugurnya sekitar 70 qurra\' di Yamamah.'
+      },
+      {
+        id: 'sq50_obj_15',
+        type: 'mcq',
+        topic: 'Materi 4: Sejarah Kodifikasi & Rasm',
+        arabic: 'إِرْسَالُ المَصَاحِفِ العُثْمَانِيَّةِ مَعَ القُرَّاءِ',
+        q: 'Saat mengirimkan salinan Mushaf al-Imam ke berbagai pusat wilayah Islam (Makkah, Syam, Kufah, Bashrah), Khalifah Utsman bin Affan RA tidak hanya mengirim buku mushaf, melainkan juga mengutus seorang qari\' pembimbing. Apa hikmah metodologis kebijakan ini?',
+        options: [
+          'Karena mushaf saat itu masih gundul tanpa titik dan harakat, sehingga transmisi bacaan al-Qur\'an tetap dijaga berbasis talaqqi (lisan bersanad), bukan bacaan teks semata',
+          'Karena penduduk wilayah luar Madinah belum mengenal huruf Arab sama sekali sehingga mushaf harus diterjemahkan ke bahasa Persia',
+          'Agar setiap gubernur bebas menambahkan catatan tafsir pribadi di sela-sela baris mushaf sesuai adat daerah masing-masing',
+          'Untuk memisahkan surah-surah Makkiyyah di Syam dan surah-surah Madaniyyah di Kufah agar tidak bercampur'
+        ],
+        correct: 0,
+        explanation: 'Pengiriman mushaf bersama qari\' (seperti Zaid bin Tsabit di Madinah, Abdullah bin al-Sa\'ib di Makkah, al-Mughirah di Syam, Abu Abdurrahman al-Sulami di Kufah, Amir bin Qais di Bashrah) menegaskan bahwa otentisitas al-Qur\'an memadukan tulisan (rasm) dan transmisi lisan bersanad (talaqqi).'
+      },
+      {
+        id: 'sq50_obj_16',
+        type: 'mcq',
+        topic: 'Materi 4: Sejarah Kodifikasi & Rasm',
+        arabic: 'قَوَاعِدُ الرَّسْمِ العُثْمَانِيِّ السِّتُّ',
+        q: 'Dalam kaidah penulisan Rasm Utsmani dikenal enam kaidah pokok: al-hadzf (pengurangan huruf), al-ziyadah (penambahan), al-hamz, al-badal (penggantian), al-washl wa al-fashl, dan ma fihi qira\'atan. Penulisan kata الصَّلٰوةَ dengan huruf wawu (menggantikan alif) merupakan contoh kaidah...',
+        options: [
+          'Al-Hadzf (menghilangkan huruf alif di tengah kata tanpa menggantinya dengan huruf lain)',
+          'Al-Badal (mengganti huruf alif dengan huruf wawu atau ya\' sesuai kaidah Rasm Utsmani)',
+          'Al-Fashl (memisahkan dua kata yang dalam ejaan imla\' biasa ditulis bersambung)',
+          'Al-Ziyadah (menambahkan huruf alif atau ya\' yang tidak dibaca sama sekali saat melafalkan)'
+        ],
+        correct: 1,
+        explanation: 'Penulisan الصَّلٰوةَ، الزَّكٰوةَ، الحَيٰوةَ memakai huruf wawu sebagai pengganti alif termasuk kaidah al-Badal (penggantian huruf) dalam enam kaidah Rasm Utsmani.'
+      },
+
+      // --- MATERI 5: Ilmu al-Qira'at (3 soal) ---
+      {
+        id: 'sq50_obj_17',
+        type: 'mcq',
+        topic: 'Materi 5: Ilmu al-Qira\'at',
+        arabic: 'الإِمَامُ — الرَّاوِي — الطَّرِيقُ',
+        q: 'Dalam terminologi Ilmu al-Qira\'at, kita mengenal bacaan "Qira\'at \'Ashim, Riwayat Hafs, Thariq al-Syathibiyyah". Manakah penjelasan hierarki tiga istilah tersebut yang paling tepat?',
+        options: [
+          'Imam adalah tokoh qira\'at induk (\'Ashim), Rawi adalah murid perawi langsung/perantara dari imam (Hafs), dan Thariq adalah jalur transmisi ulama sesudah rawi (al-Syathibiyyah)',
+          'Rawi berkedudukan lebih tinggi daripada Imam karena rawi yang pertama kali menyusun kitab qira\'at tujuh di Baghdad',
+          'Thariq merujuk pada perbedaan makna tafsir, sedangkan Riwayat merujuk pada perbedaan jumlah ayat tiap surah',
+          'Imam, Rawi, dan Thariq adalah tiga nama berbeda bagi penulis Mushaf Utsmani pada era Khalifah Abu Bakar RA'
+        ],
+        correct: 0,
+        explanation: 'Hierarki sanad qira\'at: Qira\'at dinisbatkan kepada Imam (mis. \'Ashim, Nafi\'), Riwayat dinisbatkan kepada perawi dari imam (mis. Hafs & Syu\'bah dari \'Ashim; Warasy & Qalun dari Nafi\'), dan Thariq dinisbatkan kepada jalur sanad setelah rawi (mis. Syathibiyyah vs Thayyibah).'
+      },
+      {
+        id: 'sq50_obj_18',
+        type: 'mcq',
+        topic: 'Materi 5: Ilmu al-Qira\'at',
+        arabic: 'القِرَاءَاتُ العَشْرُ المُتَوَاتِرَةُ — ابْنُ مُجَاهِدٍ وَابْنُ الجَزَرِيِّ',
+        q: 'Jika Ibnu Mujahid (w. 324 H) menghimpun Qira\'at Sab\'ah (7 imam), siapakah ulama besar qira\'at yang menyempurnakan verifikasi 3 imam mutawatir tambahan (Abu Ja\'far, Ya\'qub, dan Khalaf al-\'Asyir) sehingga masyhur sebagai Qira\'at \'Asyrah?',
+        options: [
+          'Imam Abu al-Aswad al-Du\'ali dalam kitab Nuqath al-Mashahif',
+          'Imam Ibnu al-Jazari (w. 833 H) dalam kitab al-Nasyr fi al-Qira\'at al-\'Asyr dan Thayyibat al-Nasyr',
+          'Ibrahim al-Nazzam dalam risalahnya tentang teori al-Sirfah',
+          'Abu Muslim al-Ashfahani dalam kitab tafsirnya Jami\' al-Ta\'wil'
+        ],
+        correct: 1,
+        explanation: 'Ibnu al-Jazari meneliti dan membuktikan kemutawatiran 3 imam qira\'at tambahan (Abu Ja\'far, Ya\'qub, Khalaf) di luar tujuh imam pilihan Ibnu Mujahid, sehingga melahirkan standar baku Qira\'at \'Asyrah al-Mutawatirah.'
+      },
+      {
+        id: 'sq50_obj_19',
+        type: 'mcq',
+        topic: 'Materi 5: Ilmu al-Qira\'at',
+        arabic: 'أَثَرُ القِرَاءَاتِ الشَّاذَّةِ فِي التَّفْسِيرِ وَالفِقْهِ',
+        q: 'Meskipun Qira\'at Syadzdzah tidak sah dibaca sebagai al-Qur\'an di dalam shalat, bagaimana sikap mayoritas ulama tafsir terhadap keberadaan riwayat qira\'at syadzdzah yang sanadnya shahih kepada sahabat (seperti bacaan "mutatabi\'at" pada kaffarah sumpah)?',
+        options: [
+          'Dilarang keras dikutip bahkan dalam kitab tafsir maupun pembahasan bahasa Arab karena berstatus sama dengan hadis palsu',
+          'Dapat dimanfaatkan secara terbatas sebagai penguat penjelasan makna tafsir atau rujukan analisis bahasa/fikih (layaknya khabar ahad), bukan sebagai teks al-Qur\'an',
+          'Diwajibkan untuk mengganti teks Mushaf Utsmani apabila maknanya terasa lebih rinci daripada qira\'at mutawatirah',
+          'Boleh dibaca secara bebas dalam shalat berjamaah asalkan makmum telah diberi tahu terlebih dahulu oleh imam'
+        ],
+        correct: 1,
+        explanation: 'Qira\'at Syadzdzah tidak berstatus al-Qur\'an dan haram dibaca sebagai al-Qur\'an dalam shalat; namun bila sanadnya shahih sampai sahabat, sebagian besar ulama tafsir/ushul memanfaatkannya sebagai tafsir penjelas atau bayan (bukan teks mushaf).'
+      },
+
+      // --- MATERI 6: Nasikh-Mansukh (3 soal) ---
+      {
+        id: 'sq50_obj_20',
+        type: 'mcq',
+        topic: 'Materi 6: Nasikh-Mansukh',
+        arabic: 'حِكْمَةُ بَقَاءِ التِّلَاوَةِ مَعَ نَسْخِ الحُكْمِ',
+        q: 'Salah satu jenis naskh adalah "Naskh al-hukm duna al-tilawah" (hukumnya diganti, tetapi teks ayatnya tetap ada di mushaf dan tetap dibaca). Apa hikmah utama dipertahankannya bacaan ayat mansukh tersebut?',
+        options: [
+          'Agar kaum muslimin tetap dapat memilih mengamalkan hukum lama atau hukum baru sesuai selera masing-masing',
+          'Sebagai wujud ibadah tilawah yang tetap berpahala sekaligus pengingat sejarah nikmat keringanan/tahapan tasyri\' Allah SWT bagi umat',
+          'Karena panitia Mushaf Utsmani lupa menghapus ayat tersebut dari lembaran kulit pada masa Khalifah Abu Bakar RA',
+          'Agar ayat mansukh dapat kembali mengalahkan ayat nasikh apabila situasi politik berubah di masa depan'
+        ],
+        correct: 1,
+        explanation: 'Manna\' al-Qaththan & al-Suyuthi menjelaskan dua hikmah pokok: (1) al-Qur\'an dibaca bukan hanya untuk hukum tapi juga ibadah tilawah yang berpahala, dan (2) mengabadikan pelajaran hikmah tadarruj serta takhfif (keringanan) syariat.'
+      },
+      {
+        id: 'sq50_obj_21',
+        type: 'mcq',
+        topic: 'Materi 6: Nasikh-Mansukh',
+        arabic: 'نَسْخُ الحُكْمِ إِلَى بَدَلٍ أَخَفَّ أَوْ مُمَاثِلٍ أَوْ أَثْقَلَ',
+        q: 'Perubahan ketentuan shadaqah sebelum bermunajat/berbicara empat mata dengan Nabi SAW (QS. al-Mujadilah: 12 → 13) dan perubahan arah kiblat dari Baitul Maqdis ke Ka\'bah (QS. al-Baqarah: 144) berturut-turut menggambarkan contoh naskh...',
+        options: [
+          'Naskh tanpa pengganti (bila badal) dan Naskh kepada pengganti yang setara (ila badal mumatsil)',
+          'Keduanya termasuk Naskh kepada pengganti yang jauh lebih berat secara fisik bagi umat Islam',
+          'Keduanya bukan termasuk kajian naskh karena tidak berkaitan dengan ibadah shalat dan zakat',
+          'Naskh al-tilawah wa al-hukm karena kedua ayat tersebut sudah tidak tercantum lagi di dalam mushaf'
+        ],
+        correct: 0,
+        explanation: 'Kewajiban bersedekah sebelum bermunajat (al-Mujadilah: 12) dihapus tanpa pengganti oleh ayat 13 (naskh bila badal), sedangkan pengalihan kiblat ke Ka\'bah adalah contoh klasik naskh ila badal mumatsil (pengganti setara).'
+      },
+      {
+        id: 'sq50_obj_22',
+        type: 'mcq',
+        topic: 'Materi 6: Nasikh-Mansukh',
+        arabic: 'تَدَرُّجُ تَحْرِيمِ الخَمْرِ فِي القُرْآنِ',
+        q: 'Pengharaman khamr diturunkan bertahap melalui empat fase (QS. al-Nahl: 67, al-Baqarah: 219, al-Nisa\': 43, hingga al-Ma\'idah: 90–91). Bagaimana hubungan fase-fase tersebut dalam analisis Nasikh-Mansukh?',
+        options: [
+          'Menunjukkan ketidakkonsistenan hukum Islam pada awal dakwah sebelum sahabat meminta larangan tegas di Madinah',
+          'Menunjukkan kebijaksanaan tadarruj (pentahapan psikologis-sosial) dalam syariat hingga pengharaman total di QS. al-Ma\'idah: 90–91 menaskh kelonggaran minum di luar waktu shalat',
+          'Menunjukkan bahwa QS. al-Nisa\': 43 masih membolehkan minum khamr di luar jam shalat hingga hari kiamat',
+          'Menunjukkan bahwa larangan khamr hanya berlaku bagi penduduk Madinah dan tidak mencakup surah Makkiyyah'
+        ],
+        correct: 1,
+        explanation: 'Pentahapan pengharaman khamr adalah mahakarya hikmah tasyri\' dan naskh bertahap: mengubah kebiasaan mengakar secara realistis hingga pengharaman final yang tegas di QS. al-Ma\'idah: 90–91.'
+      },
+
+      // --- MATERI 7: Munasabat al-Qur'an (3 soal) ---
+      {
+        id: 'sq50_obj_23',
+        type: 'mcq',
+        topic: 'Materi 7: Munasabat al-Qur\'an',
+        arabic: 'نَظْمُ الدُّرَرِ فِي تَنَاسُبِ الآيَاتِ وَالسُّوَرِ — البِقَاعِيُّ',
+        q: 'Di antara mufasir klasik yang paling monumental karena menyusun tafsir utuh 30 juz khusus untuk menyingkap keserasian susunan antarayat dan antarsurah ("Nazhm al-Durar fi Tanasub al-Ayat wa al-Suwar") adalah...',
+        options: [
+          'Burhanuddin al-Biqa\'i (w. 885 H) bersama perintis awalnya Abu Bakar al-Naisaburi dan Fakhruddin al-Razi',
+          'Ibrahim al-Nazzam yang menggagas teori al-Sirfah pada abad ke-3 Hijriah',
+          'Abu al-Aswad al-Du\'ali yang merintis titik harakat di kota Bashrah',
+          'Muhammad Ahmad Khalafullah yang menulis disertasi al-Fann al-Qashashi'
+        ],
+        correct: 0,
+        explanation: 'Abu Bakar al-Naisaburi dikenal sebagai perintis awal ilmu Munasabah, Fakhruddin al-Razi memperkaya penerapannya dalam Mafatih al-Ghaib, dan Burhanuddin al-Biqa\'i menyusun kitab khusus paling komprehensif: Nazhm al-Durar.'
+      },
+      {
+        id: 'sq50_obj_24',
+        type: 'mcq',
+        topic: 'Materi 7: Munasabat al-Qur\'an',
+        arabic: 'سُورَةُ الضُّحَى وَسُورَةُ الشَّرْحِ — سُورَةُ الفِيلِ وَسُورَةُ قُرَيْشٍ',
+        q: 'QS. al-Fil diakhiri kisah kehancuran pasukan gajah demi melindungi Ka\'bah, lalu langsung disambung QS. Quraisy ("Li ilafi Quraisy" — karena kebiasaan/keamanan kaum Quraisy). Keserasian ini membuktikan manfaat ilmu Munasabah berupa...',
+        options: [
+          'Membuktikan bahwa QS. al-Fil dan QS. Quraisy sebenarnya satu surah yang terpotong secara keliru saat pencetakan mushaf',
+          'Menyingkap hubungan sebab-akibat maknawi (ta\'lil) antarsurah berurutan sehingga pesan syukur nikmat keamanan Quraisy terbaca utuh dan mendalam',
+          'Menunjukkan bahwa surah yang pendek selalu menaskh hukum yang terdapat pada surah yang berada tepat sebelumnya',
+          'Mengharuskan imam shalat selalu membaca QS. al-Fil dan QS. Quraisy dalam satu rakaat tanpa basmalah pemisah'
+        ],
+        correct: 1,
+        explanation: 'QS. al-Fil dan QS. Quraisy adalah dua surah terpisah dalam Mushaf Utsmani, namun memiliki Munasabah sebab-akibat sangat erat: pembinasaan Abrahah (al-Fil) menjadi nikmat keamanan bagi perjalanan dagang Quraisy sehingga wajib menyembah Rabb Ka\'bah (Quraisy).'
+      },
+      {
+        id: 'sq50_obj_25',
+        type: 'mcq',
+        topic: 'Materi 7: Munasabat al-Qur\'an',
+        arabic: 'المُنَاسَبَةُ بَيْنَ أَوَّلِ السُّورَةِ وَآخِرِهَا (سُورَةُ المُؤْمِنُونَ)',
+        q: 'QS. al-Mu\'minun dibuka dengan "Qad aflaha al-mu\'minun" (sungguh beruntung orang-orang beriman) dan ditutup di ayat 117 dengan "Innahu la yuflihu al-kafirun" (sesungguhnya tidak beruntung orang-orang kafir). Pola munasabah ini disebut...',
+        options: [
+          'Munasabah antara awal surah dengan akhir surah yang sama dalam bentuk kontras-berpasangan (muqabalah/al-wahdah al-dakhiliyyah)',
+          'Munasabah antara sebab turun ayat dengan riwayat qira\'at syadzdzah di kota Kufah',
+          'Munasabah antara akhir suatu surah dengan permulaan surah yang terletak sesudahnya',
+          'Munasabah antara huruf muqaththa\'ah dengan jumlah ayat seluruh surah Makkiyyah'
+        ],
+        correct: 0,
+        explanation: 'Pembukaan dan penutupan QS. al-Mu\'minun menampilkan bingkai tematik yang sangat simetris (keberuntungan mukmin di ayat 1 vs ketidakberuntungan kafir di ayat 117), contoh klasik munasabah awal dan akhir surah.'
+      },
+
+      // --- MATERI 8: I'jaz al-Qur'an & al-Sirfah (3 soal) ---
+      {
+        id: 'sq50_obj_26',
+        type: 'mcq',
+        topic: 'Materi 8: I\'jaz al-Qur\'an & al-Sirfah',
+        arabic: 'وُجُوهُ الإِعْجَازِ: البَيَانِيُّ، التَّشْرِيعِيُّ، الغَيْبِيُّ، وَالعِلْمِيُّ',
+        q: 'Dalam kajian I\'jaz \'Ilmi (isyarat ilmiah al-Qur\'an), mengapa banyak ulama kontemporer (seperti Yusuf al-Qaradhawi dan M. Quraish Shihab) mengingatkan agar mufasir bersikap sangat hati-hati terhadap teori sains yang masih bersifat hipotesis?',
+        options: [
+          'Karena al-Qur\'an melarang umat Islam mempelajari ilmu alam, kedokteran, dan astronomi modern',
+          'Karena kebenaran al-Qur\'an bersifat mutlak-abadi, sedangkan teori sains hipotesis dapat berubah atau gugur; mengikatkan ayat pada teori belum mapan rawan merugikan kredibilitas penafsiran',
+          'Karena al-Qur\'an tidak memiliki satu pun ayat kauniyah yang mengajak manusia merenungkan alam semesta',
+          'Karena aspek kemukjizatan al-Qur\'an hanya terbatas pada keindahan irama bunyi tanpa menyentuh substansi hukum maupun realitas alam'
+        ],
+        correct: 1,
+        explanation: 'Kaidah emas I\'jaz \'Ilmi: al-Qur\'an adalah kitab hidayah (bukan buku teks sains yang berubah tiap dekade). Isyarat ilmiahnya hanya boleh dikaitkan dengan fakta ilmiah mapan (haqa\'iq \'ilmiyyah tsabitah), bukan hipotesis sementara.'
+      },
+      {
+        id: 'sq50_obj_27',
+        type: 'mcq',
+        topic: 'Materi 8: I\'jaz al-Qur\'an & al-Sirfah',
+        arabic: 'نَظَرِيَّةُ النَّظْمِ عِنْدَ عَبْدِ القَاهِرِ الجُرْجَانِيِّ',
+        q: 'Abdul Qahir al-Jurjani dalam "Dala\'il al-I\'jaz" merumuskan teori "al-Nazhm" untuk menjelaskan inti kemukjizatan bahasa al-Qur\'an. Apa pokok gagasan teori al-Nazhm tersebut?',
+        options: [
+          'Kemukjizatan bahasa al-Qur\'an terletak pada tiap kosakata tunggal secara terpisah, bukan pada hubungan antarunsur kalimatnya',
+          'Kemukjizatan bahasa al-Qur\'an terletak pada kesempurnaan tatanan/hubungan sintaksis-maknawi antarkata (ta\'liq ma\'ani al-nahw) yang tak tertandingi',
+          'Kemukjizatan al-Qur\'an muncul semata-mata karena Allah mencabut kemampuan berbicara para penyair Arab saat mendengar wahyu',
+          'Kemukjizatan al-Qur\'an terletak pada kesesuaian pola timbangan syairnya dengan 16 bahar puisi Arab jahiliah'
+        ],
+        correct: 1,
+        explanation: 'Teori al-Nazhm al-Jurjani menegaskan bahwa rahasia I\'jaz Bayani bukan pada kata-kata lepas (yang juga dipakai orang Arab), melainkan pada relasi sintaksis-semantik (nazhm) yang presisi, menyentuh, dan mustahil ditiru.'
+      },
+      {
+        id: 'sq50_obj_28',
+        type: 'mcq',
+        topic: 'Materi 8: I\'jaz al-Qur\'an & al-Sirfah',
+        arabic: 'شُرُوطُ تَحَقُّقِ المُعْجِزَةِ',
+        q: 'Sesuatu yang luar biasa (khariq li al-\'adah) baru sah disebut "Mukjizat" apabila memenuhi unsur-unsur tertentu. Manakah pembeda utama antara Mukjizat dengan Karamah (wali) atau Sihir?',
+        options: [
+          'Mukjizat tidak pernah disertai tantangan (tahaddi), sedangkan sihir selalu berasal dari doa orang-orang saleh',
+          'Mukjizat terjadi pada nabi disertai klaim kenabian & tantangan (tahaddi) tak tertandingi; karamah pada wali tanpa klaim nabi, sedang sihir dapat dipelajari & dipatahkan',
+          'Karamah hanya terjadi pada masa Nabi Muhammad SAW, sedangkan mukjizat dapat dimiliki oleh setiap ulama besar di era modern',
+          'Mukjizat dan sihir sama-sama dapat dipelajari di perguruan tinggi selama mengikuti kaidah bahasa Arab yang benar'
+        ],
+        correct: 1,
+        explanation: 'Syarat mukjizat: di luar hukum kebiasaan, di tangan nabi/rasul, disertai dakwaan kenabian dan tantangan (tahaddi), serta gagal ditandingi penentang. Ini membedakannya secara tegas dari karamah, irhash, ma\'unah, dan sihir/istidraj.'
+      },
+
+      // --- MATERI 9: Muhkam & Mutasyabih (3 soal) ---
+      {
+        id: 'sq50_obj_29',
+        type: 'mcq',
+        topic: 'Materi 9: Muhkam & Mutasyabih',
+        arabic: 'فَوَاتِحُ السُّوَرِ (الحُرُوفُ المُقَطَّعَةُ)',
+        q: 'Sebanyak 29 surah al-Qur\'an diawali huruf muqaththa\'ah (seperti الم، يس، كهيعص). Di antara pendapat ulama tafsir tentang hikmah huruf-huruf ini, manakah pandangan yang paling masyhur terkait I\'jaz al-Qur\'an?',
+        options: [
+          'Huruf muqaththa\'ah adalah kode rahasia yang melarang pembaca non-Arab menerjemahkan surah tersebut ke bahasa apa pun',
+          'Selain tafwidh, banyak ulama (Ibnu Taimiyyah & al-Zamakhsyari) menilainya sebagai isyarat tantangan bahwa al-Qur\'an tersusun dari huruf Arab biasa namun mustahil ditandingi',
+          'Huruf muqaththa\'ah merupakan singkatan nama para penulis wahyu pada masa Khalifah Utsman bin Affan RA',
+          'Huruf muqaththa\'ah hanya dijumpai pada surah-surah pendek di Juz 30 yang diturunkan di periode Madinah'
+        ],
+        correct: 1,
+        explanation: 'Banyak surah berawalan huruf muqaththa\'ah langsung diikuti penyebutan kemuliaan al-Qur\'an (seperti الم ۝ ذَٰلِكَ الْكِتَابُ). Ini memperkuat isyarat tahaddi: bahan hurufnya sama dengan alfabet Arab, tetapi tatanannya mukjizat!'
+      },
+      {
+        id: 'sq50_obj_30',
+        type: 'mcq',
+        topic: 'Materi 9: Muhkam & Mutasyabih',
+        arabic: 'حِكْمَةُ وُجُودِ الآيَاتِ المُتَشَابِهَاتِ فِي القُرْآنِ',
+        q: 'Mengapa Allah SWT tetap menghadirkan ayat-ayat Mutasyabih di dalam al-Qur\'an padahal al-Qur\'an diturunkan sebagai petunjuk yang jelas bagi manusia?',
+        options: [
+          'Untuk menguji ketulusan iman dan kerendahan hati (tawadhu\') di hadapan keterbatasan akal, sekaligus memacu etos ijtihad ilmiah para ulama dalam mendalami bahasa dan ayat muhkam',
+          'Agar hanya kelompok tertentu yang berhak memonopoli penafsiran agama dan melarang masyarakat umum membaca al-Qur\'an',
+          'Karena bahasa Arab klasik tidak memiliki kosakata yang cukup untuk menjelaskan sifat-sifat keagungan Allah SWT',
+          'Agar setiap generasi bebas mengubah prinsip pokok akidah dan rukun iman mengikuti tren filsafat modern'
+        ],
+        correct: 0,
+        explanation: 'Ulama (al-Suyuthi & Manna\' al-Qaththan) menjelaskan hikmah ayat mutasyabih: ujian keimanan ("amanna bihi kullun min \'indi rabbina"), pengingat keterbatasan akal manusia, serta dorongan intelektual untuk meneliti siyaq dan ayat muhkam.'
+      },
+      {
+        id: 'sq50_obj_31',
+        type: 'mcq',
+        topic: 'Materi 9: Muhkam & Mutasyabih',
+        arabic: 'الرَّحْمَٰنُ عَلَى الْعَرْشِ اسْتَوَىٰ (طه: ٥)',
+        q: 'Ketika ditanya seseorang tentang kaifiyyat (bagaimana cara) Allah ber-istiwa\' di atas \'Arsy, Imam Malik RA memberikan jawaban legendaris yang menjadi kaidah emas manhaj Salaf, yaitu...',
+        options: [
+          '"Istiwa\' itu maknanya sama persis seperti duduknya seorang raja di atas singgasana fisik yang dapat kita bayangkan"',
+          '"Istiwa\' telah diketahui maknanya secara bahasa, kaifiyyatnya tidak terjangkau akal, mengimaninya wajib, dan menanyakan bagaimana bentuknya adalah bid\'ah"',
+          '"Ayat tentang istiwa\' termasuk ayat mansukh sehingga tidak perlu diimani maupun dibaca di hadapan publik"',
+          '"Istiwa\' tidak memiliki makna bahasa Arab sama sekali sehingga harus dihapus dari kitab-kitab akidah"'
+        ],
+        correct: 1,
+        explanation: 'Jawaban masyhur Imam Malik RA ("al-istiwa\' ma\'lum, wa al-kaif majhul, wa al-iman bihi wajib, wa al-su\'al \'anhu bid\'ah") merangkum sikap tafwidh al-kaif dengan tetap menjaga tanzih (bebas tasybih dan ta\'thil).'
+      },
+
+      // --- MATERI 10: Qasas al-Qur'an (3 soal) ---
+      {
+        id: 'sq50_obj_32',
+        type: 'mcq',
+        topic: 'Materi 10: Qasas al-Qur\'an',
+        arabic: 'أَحْسَنُ القَصَصِ — سُورَةُ يُوسُفَ',
+        q: 'QS. Yusuf disebut "Ahsan al-Qashash" (sebaik-baik kisah) dan disajikan secara utuh berkesinambungan dalam satu surah. Salah satu faktor struktural yang menonjol dari penyajian QS. Yusuf adalah...',
+        options: [
+          'Menampilkan alur dramatik utuh dari mimpi masa kecil, ujian pengkhianatan dan penjara, hingga kebijaksanaan kepemimpinan dan rekonsiliasi keluarga dalam satu bingkai tauhid',
+          'Mencantumkan angka tahun masehi, ukuran fisik istana Mesir, dan daftar lengkap seluruh pejabat kerajaan Fir\'aun secara kronologis',
+          'Tidak mengandung satu pun dialog antar-tokoh sehingga seluruh surah berbentuk narasi orang ketiga yang datar',
+          'Hanya membahas ketentuan fikih waris dan transaksi perdagangan tanpa menyentuh dimensi psikologis manusia'
+        ],
+        correct: 0,
+        explanation: 'QS. Yusuf menyajikan perjalanan lengkap penuh hikmah moral, kecerdasan emosional, keteguhan iffah, tata kelola krisis pangan, dan pemaafan tulus—membuktikan keindahan struktur dan tarbiyah Qasas al-Qur\'an.'
+      },
+      {
+        id: 'sq50_obj_33',
+        type: 'mcq',
+        topic: 'Materi 10: Qasas al-Qur\'an',
+        arabic: 'مَوْقِفُ القُرْآنِ مِنَ الإِسْرَائِيلِيَّاتِ فِي القَصَصِ',
+        q: 'Dalam menafsirkan rincian kisah para nabi terdahulu, sebagian kitab tafsir lama memuat riwayat Israiliyyat (kisah dari tradisi Ahli Kitab). Bagaimana kaidah seleksi ulama tafsir terhadap riwayat Israiliyyat?',
+        options: [
+          'Seluruh riwayat Israiliyyat wajib diterima secara mutlak karena berasal dari kitab suci terdahulu',
+          'Yang sesuai syariat boleh diterima sebagai penguat; yang bertentangan dengan akidah/ishmah nabi wajib ditolak; dan yang netral (maskut \'anhu) disikapi tawaqquf',
+          'Seluruh kisah nabi dalam al-Qur\'an harus disesuaikan dengan versi kitab Perjanjian Lama bila terjadi perbedaan',
+          'Riwayat Israiliyyat boleh dijadikan dasar tunggal untuk menetapkan hukum halal dan haram dalam fikih Islam'
+        ],
+        correct: 1,
+        explanation: 'Tiga kategori sikap terhadap Israiliyyat (Ibnu Katsir & al-Dzahabi): (1) sesuai Islam → diterima, (2) bertentangan dengan akidah/kesucian nabi → ditolak tegas, (3) netral/tidak bertentangan → tawaqquf (la tushaddiquhum wa la tukadzdzibuhum).'
+      },
+      {
+        id: 'sq50_obj_34',
+        type: 'mcq',
+        topic: 'Materi 10: Qasas al-Qur\'an',
+        arabic: 'قَصَصُ الأَحْدَاثِ فِي عَهْدِ النَّبِيِّ ﷺ',
+        q: 'Selain kisah para nabi terdahulu dan tokoh masa lampau, kategori ketiga Qasas al-Qur\'an adalah kisah peristiwa masa Rasulullah SAW sendiri. Manakah contoh kelompok peristiwa yang termasuk kategori ketiga ini?',
+        options: [
+          'Kisah Ashhabul Kahfi, Dzulqarnain, dan Qarun',
+          'Kisah Perang Badar (Ali \'Imran & al-Anfal), Perang Uhud, Perang Ahzab, Peristiwa Isra\' Mi\'raj, dan Perang Hunain',
+          'Kisah Nabi Nuh AS, kaum \'Ad, dan kaum Tsamud di Jazirah Arab kuno',
+          'Kisah Thalut melawan Jalut dan kisah pemilik dua kebun dalam QS. al-Kahfi'
+        ],
+        correct: 1,
+        explanation: 'Kategori ketiga Qasas al-Qur\'an (Manna\' al-Qaththan) merekam peristiwa aktual era Nabi Muhammad SAW seperti Hijrah, Badar, Uhud, Ahzab, Hudaibiyah, Hunain, dan Tabuk sebagai evaluasi kolektif umat.'
+      },
+
+      // --- MATERI 11: Amsal & Aqsam al-Qur'an (3 soal) ---
+      {
+        id: 'sq50_obj_35',
+        type: 'mcq',
+        topic: 'Materi 11: Amsal & Aqsam al-Qur\'an',
+        arabic: 'مَثَلُ الَّذِينَ يُنْفِقُونَ أَمْوَالَهُمْ فِي سَبِيلِ اللَّهِ كَمَثَلِ حَبَّةٍ أَنْبَتَتْ سَبْعَ سَنَابِلَ (البقرة: ٢٦١)',
+        q: 'QS. al-Baqarah: 261 secara eksplisit memakai lafal "matsalu... kamatsali..." untuk menggambarkan pelipatgandaan pahala infak bagai sebutir benih yang menumbuhkan tujuh bulir. Jenis Amsal dan fungsi komunikatif ayat ini adalah...',
+        options: [
+          'Amsal Musharrahah dengan fungsi targhib (memotivasi dan menumbuhkan semangat berderma melalui gambaran konkret)',
+          'Amsal Kaminah dengan fungsi tanfir (membuat audiens merasa jijik terhadap aktivitas bersedekah)',
+          'Amsal Mursalah karena tidak menggunakan kata perumpamaan sedikit pun di dalam susunan ayatnya',
+          'Qasam Zhahir karena menampakkan huruf sumpah wawu di awal kalimat tentang harta benda'
+        ],
+        correct: 0,
+        explanation: 'Karena menggunakan lafal tasybih/matsal secara terang-terangan ("matsalu... kamatsali"), ayat ini adalah Amsal Musharrahah, dan tujuannya adalah targhib (dorongan positif berinfak).'
+      },
+      {
+        id: 'sq50_obj_36',
+        type: 'mcq',
+        topic: 'Materi 11: Amsal & Aqsam al-Qur\'an',
+        arabic: 'لَا أُقْسِمُ بِهَٰذَا الْبَلَدِ (البلد: ١) — فَلَا أُقْسِمُ بِمَوَاقِعِ النُّجُومِ (الواقعة: ٧٥)',
+        q: 'Beberapa ayat sumpah diawali redaksi "La uqsimu..." (seperti QS. al-Balad: 1 dan QS. al-Qiyamah: 1) yang secara harfiah tampak memakai kata "La" (tidak). Bagaimana jumhur ahli tafsir dan balaghah memahami huruf "La" tersebut?',
+        options: [
+          'Bermakna peniadaan mutlak sehingga Allah SWT sama sekali tidak sedang bersumpah pada ayat-ayat tersebut',
+          'Berfungsi sebagai "La za\'idah li al-taukid" (penegas sumpah: Sungguh Aku benar-benar bersumpah) atau menolak anggapan keliru kaum musyrikin sebelum memulai sumpah',
+          'Menunjukkan bahwa ayat tersebut termasuk Qasam Mudhmar yang tidak menyebutkan muqsam bih',
+          'Menandakan bahwa kota Makkah dan hari kiamat tidak cukup agung untuk dijadikan objek sumpah'
+        ],
+        correct: 1,
+        explanation: 'Menurut jumhur ahli tafsir dan balaghah, "La" pada "La uqsimu" bukan menafikan sumpah, melainkan berfungsi menambah penekanan/taukid ("Sungguh Aku benar-benar bersumpah") atau menafikan ucapan batil lawan bicara sebelumnya.'
+      },
+      {
+        id: 'sq50_obj_37',
+        type: 'mcq',
+        topic: 'Materi 11: Amsal & Aqsam al-Qur\'an',
+        arabic: 'تَطْبِيقُ أُسْلُوبِ الأَمْثَالِ وَالأَقْسَامِ فِي التَّوَاصُلِ اليَوْمِيِّ',
+        q: 'Dalam komunikasi pendidikan dan dakwah sehari-hari, bagaimana cara paling etis meneladani Uslub Amsal dan Aqsam al-Qur\'an?',
+        options: [
+          'Sering bersumpah atas nama orang tua, tanah air, atau benda berharga agar lawan bicara segera percaya pada ucapan kita',
+          'Memakai analogi konkret yang santun dan menggugah kesadaran akal (meneladani Amsal) serta menghindari obral sumpah palsu dan hanya bersumpah atas nama Allah bila sungguh perlu',
+          'Menggunakan perumpamaan yang merendahkan martabat lawan bicara agar mereka merasa malu di depan umum',
+          'Menyampaikan seluruh nasihat dalam bahasa yang rumit dan abstrak tanpa contoh nyata agar terkesan ilmiah'
+        ],
+        correct: 1,
+        explanation: 'Uslub Amsal menginspirasi komunikasi persuasif yang jernih, konkret, dan menyentuh nurani; sedangkan etika Aqsam mengajarkan menjaga kehormatan sumpah (tidak mengobral sumpah, dan bagi manusia hanya atas nama Allah).'
+      },
+
+      // --- MATERI 12: Tafsir, Ta'wil, Terjemah & Etika Media (3 soal) ---
+      {
+        id: 'sq50_obj_38',
+        type: 'mcq',
+        topic: 'Materi 12: Tafsir, Ta\'wil, Terjemah & Etika Media',
+        arabic: 'التَّفْسِيرُ بِالمَأْثُورِ وَالتَّفْسِيرُ بِالرَّأْيِ المَحْمُودِ',
+        q: 'Dalam metodologi penafsiran al-Qur\'an, kapan "Tafsir bi al-Ra\'yi" (penafsiran berbasis ijtihad/penalaran) dikategorikan sebagai "al-Ra\'yu al-Mahmud" (terpuji dan sah secara ilmiah)?',
+        options: [
+          'Apabila mufasir sepenuhnya meninggalkan seluruh riwayat Nabi dan sahabat demi kebebasan berpikir tanpa batas',
+          'Apabila mufasir menguasai ilmu alat (bahasa Arab, balaghah, ushul, Ulumul Qur\'an), setia pada siyaq ayat, serta tidak bertentangan dengan dalil qath\'i dan prinsip syariat',
+          'Apabila hasil penafsirannya mendapat jumlah suka (likes) terbanyak dan disetujui warganet di media sosial',
+          'Apabila penafsirannya hanya mengandalkan terjemahan bahasa lokal tanpa merujuk kosakata teks Arab asli'
+        ],
+        correct: 1,
+        explanation: 'Tafsir bi al-Ra\'yi tidak otomatis tercela: yang dilarang adalah al-Ra\'yu al-Madzmum (menafsirkan tanpa ilmu/berdasar hawa nafsu), sedangkan al-Ra\'yu al-Mahmud dibangun di atas penguasaan ilmu alat dan kaidah dalil yang ketat.'
+      },
+      {
+        id: 'sq50_obj_39',
+        type: 'mcq',
+        topic: 'Materi 12: Tafsir, Ta\'wil, Terjemah & Etika Media',
+        arabic: 'مَنَاهِجُ التَّفْسِيرِ: التَّحْلِيلِيُّ، الإِجْمَالِيُّ، المُقَارَنُ، وَالمَوْضُوعِيُّ',
+        q: 'Seorang dosen menugaskan mahasiswa menghimpun seluruh ayat al-Qur\'an tentang "etika menjaga lingkungan hidup" dari berbagai surah, menelaah kronologi dan konteksnya, lalu merumuskan konsep utuh al-Qur\'an. Metode tafsir yang dipakai adalah...',
+        options: [
+          'Metode Tahlili (menguraikan ayat demi ayat secara runtut dari awal mushaf sampai akhir)',
+          'Metode Ijmali (menjelaskan makna ayat secara global dan ringkas mengikuti urutan mushaf)',
+          'Metode Maudhu\'i / Tematik (menghimpun ayat-ayat satu tema lintas surah guna merumuskan pandangan utuh al-Qur\'an)',
+          'Metode Terjemah Harfiah (memindahkan arti kata demi kata tanpa analisis tematik)'
+        ],
+        correct: 2,
+        explanation: 'Tafsir Maudhu\'i (tematik) menghimpun ayat-ayat yang membahas satu topik spesifik lintas surah, menelaah munasabah dan asbab al-nuzulnya, lalu menyusun pandangan komprehensif al-Qur\'an atas isu tersebut.'
+      },
+      {
+        id: 'sq50_obj_40',
+        type: 'mcq',
+        topic: 'Materi 12: Tafsir, Ta\'wil, Terjemah & Etika Media',
+        arabic: 'التَّوْثِيقُ المَرْجِعِيُّ وَأَمَانَةُ النَّقْلِ فِي الوَسَائِطِ الرَّقْمِيَّةِ',
+        q: 'Saat membuat infografis kajian ayat al-Qur\'an di media digital kampus, manakah standar penyajian etis dan akademik yang paling tepat diterapkan?',
+        options: [
+          'Menulis teks Arab dari sumber tepercaya (mushaf standar) beserta nama surah dan nomor ayat, menjaga keutuhan siyaq, serta mencantumkan rujukan kitab tafsir/terjemah yang dikutip',
+          'Menyalin potongan terjemahan dari status media sosial orang lain tanpa mengecek ulang keakuratan teks Arab dan nomor ayatnya',
+          'Menghilangkan tanda harakat dan memotong sebagian klausa ayat agar desain poster terlihat lebih minimalis dan ringkas',
+          'Mengubah redaksi terjemah ayat secara bebas agar sesuai dengan opini pribadi pembuat konten tanpa catatan penjelasan'
+        ],
+        correct: 0,
+        explanation: 'Amanah ilmiah kajian Qur\'ani di ruang digital menuntut presisi teks mushaf, pencantuman surah-ayat yang terverifikasi, keutuhan konteks (siyaq), dan transparansi sumber tafsir/terjemah.'
+      }
+    ];
+
+    // 10 Soal Isian Singkat Baru — Mencakup Materi 1–12 Studi Qur'an
+    const SQ_S2_ISIAN_10 = [
+      {
+        id: 'sq50_isi_1',
+        type: 'isian',
+        topic: 'Materi 1: Wahyu, Nuzul al-Qur\'an & Ilham',
+        arabic: 'بَلْ هُوَ قُرْآنٌ مَجِيدٌ ۝ فِي لَوْحٍ مَحْفُوظٍ (البروج: ٢١–٢٢)',
+        q: 'Sebelum diturunkan ke Baitul \'Izzah di langit dunia, keberadaan awal al-Qur\'an di sisi Allah SWT yang disebut dalam QS. al-Buruj ayat 22 adalah di...',
+        words: ['Lauh Mahfuzh', 'Lauh Mahfudz', 'Al-Lauh al-Mahfuzh', 'Lauhul Mahfuzh', 'Lauhul Mahfudz', 'Lauh Mahfuz', 'Lauhul Mahfuz'],
+        explanation: 'QS. al-Buruj: 21–22 menegaskan keberadaan awal al-Qur\'an di Lauh Mahfuzh (al-Lauh al-Mahfuzh) sebelum diturunkan sekaligus ke Baitul \'Izzah lalu berangsur kepada Nabi SAW.'
+      },
+      {
+        id: 'sq50_isi_2',
+        type: 'isian',
+        topic: 'Materi 2: Makkiyyah & Madaniyyah',
+        arabic: 'ضَابِطُ السُّوَرِ المَكِّيَّةِ',
+        q: 'Dalam kaidah dhabit qiyasi Makkiyyah-Madaniyyah, terdapat satu kata seru bernada bantahan tegas yang muncul 33 kali dalam 15 surah dan seluruhnya terdapat pada surah Makkiyyah (separuh akhir al-Qur\'an), yaitu lafal...',
+        words: ['Kalla', 'Kallaa', 'Lafal Kalla', 'Kata Kalla', 'كلا', 'كَلَّا'],
+        explanation: 'Seluruh surah yang memuat lafal "Kalla" (كَلَّا) disepakati termasuk surah Makkiyyah—menjadi salah satu kaidah dhabit kulli paling tegas dalam ilmu Makki-Madani.'
+      },
+      {
+        id: 'sq50_isi_3',
+        type: 'isian',
+        topic: 'Materi 3: Asbab al-Nuzul',
+        arabic: 'مَا نَزَلَ ابْتِدَاءً بِغَيْرِ سَبَبٍ',
+        q: 'Mayoritas ayat al-Qur\'an diturunkan langsung oleh Allah SWT sebagai petunjuk umum tanpa didahului peristiwa khusus atau pertanyaan sahabat. Jenis penurunan ayat tanpa sebab pemicu khusus ini disebut Nuzul...',
+        words: ['Ibtida\'i', 'Ibtidai', 'Ibtida\'an', 'Ibtida', 'Nuzul Ibtida\'i', 'Nuzul Ibtidai', 'Al-Ibtida\'i'],
+        explanation: 'Ayat yang turun tanpa peristiwa/pertanyaan pemicu khusus disebut turun secara Ibtida\'i (ibtida\'an), sedangkan yang turun karena peristiwa/pertanyaan disebut turun bi sabab.'
+      },
+      {
+        id: 'sq50_isi_4',
+        type: 'isian',
+        topic: 'Materi 4: Sejarah Kodifikasi & Rasm',
+        arabic: 'المُصْحَفُ الإِمَامُ — عُثْمَانُ بْنُ عَفَّانَ',
+        q: 'Sebutan bagi mushaf induk hasil penyalinan dan penyeragaman teks al-Qur\'an pada masa Khalifah Utsman bin Affan RA yang dijadikan rujukan utama dan dikirimkan salinannya ke berbagai wilayah Islam adalah Mushaf...',
+        words: ['Al-Imam', 'Imam', 'Mushaf al-Imam', 'Mushaf Imam', 'Utsmani', 'Mushaf Utsmani', 'Usmani', 'Mushaf Usmani'],
+        explanation: 'Mushaf induk era Khalifah Utsman bin Affan RA dikenal luas sebagai Mushaf al-Imam (atau Mushaf Utsmani) yang menjadi standar penulisan mushaf umat Islam.'
+      },
+      {
+        id: 'sq50_isi_5',
+        type: 'isian',
+        topic: 'Materi 5: Ilmu al-Qira\'at',
+        arabic: 'القِرَاءَةُ الَّتِي اخْتَلَّ أَحَدُ أَرْكَانِهَا الثَّلَاثَةِ',
+        q: 'Menurut kaidah Ibnu al-Jazari, variasi bacaan al-Qur\'an yang gugur salah satu dari tiga rukun bacaan shahih (sanad shahih, sesuai kaidah bahasa Arab, sesuai Rasm Utsmani) sehingga tidak sah dibaca dalam shalat disebut Qira\'at...',
+        words: ['Syadzdzah', 'Syadzah', 'Syadz', 'Syaz', 'Qira\'at Syadzdzah', 'Qiraat Syadzdzah', 'Qiraat Syadzah', 'Syad'],
+        explanation: 'Setiap qira\'at yang tidak memenuhi ketiga rukun kumulatif Ibnu al-Jazari dikategorikan sebagai Qira\'at Syadzdzah dan tidak sah dibaca sebagai al-Qur\'an di dalam shalat.'
+      },
+      {
+        id: 'sq50_isi_6',
+        type: 'isian',
+        topic: 'Materi 6: Nasikh-Mansukh',
+        arabic: 'الحُكْمُ الشَّرْعِيُّ المَرْفُوعُ بِدَلِيلٍ مُتَأَخِّرٍ',
+        q: 'Jika dalil syar\'i yang datang lebih akhir dan mengangkat hukum lama disebut Nasikh, maka istilah bagi hukum syar\'i terdahulu yang diangkat/diganti keberlakuannya disebut...',
+        words: ['Mansukh', 'Al-Mansukh', 'Ayat Mansukh', 'Hukum Mansukh', 'Mansuh'],
+        explanation: 'Dalam kajian Nasikh-Mansukh: Nasikh adalah dalil penghapus/pengganti yang datang belakangan, sedangkan hukum lama yang diangkat keberlakuannya disebut Mansukh.'
+      },
+      {
+        id: 'sq50_isi_7',
+        type: 'isian',
+        topic: 'Materi 7: Munasabat al-Qur\'an',
+        arabic: 'التَّكَلُّفُ المَذْمُومُ فِي عِلْمِ المُنَاسَبَةِ',
+        q: 'Dalam mengkaji ilmu Munasabah, para ulama (seperti Izzuddin bin \'Abd al-Salam, al-Zarkasyi, dan al-Suyuthi) sepakat melarang sikap memaksakan atau mengada-adakan keterkaitan antarayat secara tidak wajar yang dalam bahasa Arab disebut...',
+        words: ['Takalluf', 'At-Takalluf', 'Al-Takalluf', 'Takaalluf'],
+        explanation: 'Ilmu Munasabah bersifat ijtihadi dan harus dilakukan secara proporsional; memaksakan korelasi yang dibuat-buat disebut takalluf dan dikritik oleh para ulama Ulumul Qur\'an.'
+      },
+      {
+        id: 'sq50_isi_8',
+        type: 'isian',
+        topic: 'Materi 8: I\'jaz al-Qur\'an & al-Sirfah',
+        arabic: 'التَّحَدِّي بِالإِتْيَانِ بِسُورَةٍ مِنْ مِثْلِهِ',
+        q: 'Salah satu unsur utama pembuktian kemukjizatan al-Qur\'an berupa tantangan terbuka kepada para penentang untuk membuat karya tandingan (seluruh al-Qur\'an, 10 surah, hingga 1 surah semisal) disebut...',
+        words: ['Tahaddi', 'At-Tahaddi', 'Al-Tahaddi', 'Tahadi', 'Tantangan Tahaddi'],
+        explanation: 'Tahaddi (tantangan terbuka) adalah salah satu rukun mukjizat al-Qur\'an yang disampaikan bertahap dalam QS. al-Isra\': 88, QS. Hud: 13, QS. Yunus: 38, dan QS. al-Baqarah: 23.'
+      },
+      {
+        id: 'sq50_isi_9',
+        type: 'isian',
+        topic: 'Materi 9 & 10: Muhkam-Mutasyabih & Qasas',
+        arabic: 'وَمَا يَعْلَمُ تَأْوِيلَهُ إِلَّا اللَّهُ (آل عمران: ٧)',
+        q: 'Kebalikan dari ayat Muhkam, istilah bagi ayat-ayat al-Qur\'an yang mengandung kemungkinan beberapa makna/samar atau hakikat maknanya hanya diketahui Allah (seperti huruf muqaththa\'ah dan ayat sifat) disebut ayat...',
+        words: ['Mutasyabih', 'Mutasyabihat', 'Al-Mutasyabih', 'Al-Mutasyabihat', 'Ayat Mutasyabih', 'Ayat Mutasyabihat'],
+        explanation: 'Ayat Mutasyabih (jamak: Mutasyabihat) adalah ayat yang maknanya tidak langsung tegas secara tunggal atau memerlukan kehati-hatian (tafwidh/takwil terukur) dan dikembalikan pada ayat Muhkam.'
+      },
+      {
+        id: 'sq50_isi_10',
+        type: 'isian',
+        topic: 'Materi 11 & 12: Uslub & Tafsir-Ta\'wil-Terjemah',
+        arabic: 'تَفْسِيرُ القُرْآنِ بِالقُرْآنِ وَالسُّنَّةِ وَأَقْوَالِ الصَّحَابَةِ',
+        q: 'Corak/sumber penafsiran al-Qur\'an yang berpijak pada riwayat—yaitu menafsirkan al-Qur\'an dengan al-Qur\'an, hadis Nabi SAW, serta riwayat shahih para sahabat dan tabi\'in—disebut Tafsir...',
+        words: ['Bi al-Ma\'tsur', 'Bil Ma\'tsur', 'Bil Matsur', 'Bi al-Matsur', 'Tafsir bi al-Ma\'tsur', 'Tafsir bil Ma\'tsur', 'Tafsir bil Matsur', 'Al-Ma\'tsur', 'Ma\'tsur', 'Matsur', 'Riwayat'],
+        explanation: 'Tafsir bi al-Ma\'tsur (disebut juga Tafsir bi al-Riwayah) adalah penafsiran yang bersumber pada al-Qur\'an sendiri, penjelasan Rasulullah SAW, serta riwayat shahih sahabat dan tabi\'in.'
+      }
+    ];
+
+    const SQ_PACK_50_QUESTIONS = [...SQ_S2_OBJEKTIF_40, ...SQ_S2_ISIAN_10];
+
     const QUIZ_PACKS = {
       sq_pack1: {
         id: 'sq_pack1',
         title: 'Ujian CBT Studi Qur\'an — Seluruh 12 Materi',
         subtitle: '60 Soal Objektif (HOTS & Konsep Tajam) + 10 Isian Singkat · Materi 1–12',
         badge: '60 Objektif + 10 Isian',
+        themeColor: 'teal',
         questions: SQ_UNIFIED_QUESTIONS
+      },
+      sq_pack_50: {
+        id: 'sq_pack_50',
+        title: 'Ujian CBT Studi Qur\'an — Paket 50 Soal (Sesi Baru)',
+        subtitle: '40 Soal Objektif (HOTS & Konsep Tajam) + 10 Isian Singkat · Materi 1–12',
+        badge: '40 Objektif + 10 Isian',
+        themeColor: 'indigo',
+        questions: SQ_PACK_50_QUESTIONS
       }
     };
 
-    // Simpan salinan bank soal bawaan lengkap (60 Objektif + 10 Isian) untuk fitur Pulihkan Soal Bawaan
+    const BUILT_IN_PACK_IDS = ['sq_pack1', 'sq_pack_50'];
+    function isBuiltInPackId(packId) {
+      return BUILT_IN_PACK_IDS.includes(String(packId || ''));
+    }
+
+    // Simpan salinan bank soal bawaan lengkap (70 soal & 50 soal) untuk fitur Pulihkan Soal Bawaan
     const DEFAULT_QUIZ_PACKS_JSON = JSON.stringify(QUIZ_PACKS);
     const STORAGE_PACKS_KEY = 'cbt_studi_quran_bank_v4';
     const PREV_STORAGE_PACKS_KEY = 'cbt_studi_quran_bank_v3';
@@ -2739,6 +3479,9 @@
 
     function getDefaultScoringForPack(packId) {
       const { objCount, isianCount } = getQuestionBreakdownCounts([], packId);
+      if (objCount === 40 && isianCount === 10) {
+        return { objPoints: 1.5, isianPoints: 4 };
+      }
       if (objCount === 50 && isianCount === 20) {
         return { objPoints: 1, isianPoints: 2.5 };
       }
@@ -4235,6 +4978,9 @@
       if (QUIZ_PACKS[packId]) {
         captureNewSessionFormDraft();
         App.newSessionForm.sourcePackId = packId;
+        const defaults = getDefaultScoringForPack(packId);
+        App.newSessionForm.objPoints = defaults.objPoints;
+        App.newSessionForm.isianPoints = defaults.isianPoints;
         render();
       }
     }
@@ -4477,7 +5223,7 @@
           subtitle: packData.subtitle || 'Paket Soal CBT Kustom',
           badge: packData.badge || 'Kustom',
           themeColor: packData.themeColor || 'teal',
-          isCustom: packId !== 'sq_pack1',
+          isCustom: !isBuiltInPackId(packId),
           questions: incomingQuestions
         };
       } else {
@@ -4832,7 +5578,7 @@
           applyWorkspacePackToLocal(packData, { shouldRender: true });
         },
         onPackRemoved: (packId) => {
-          if (App.role !== 'HOST' || !packId || packId === 'sq_pack1') return;
+          if (App.role !== 'HOST' || !packId || isBuiltInPackId(packId)) return;
           if (QUIZ_PACKS[packId]) {
             delete QUIZ_PACKS[packId];
             savePacksToStorage();
@@ -4859,8 +5605,8 @@
         // Dorong paket soal kustom (dan paket bawaan jika sudah dimodifikasi dari default)
         const defaultPacks = JSON.parse(DEFAULT_QUIZ_PACKS_JSON);
         const packsToPush = Object.values(QUIZ_PACKS).filter(Boolean).filter(p => {
-          if (p.id !== 'sq_pack1') return true;
-          const defQ = defaultPacks.sq_pack1 ? JSON.stringify(defaultPacks.sq_pack1.questions || []) : '';
+          if (!isBuiltInPackId(p.id)) return true;
+          const defQ = defaultPacks[p.id] ? JSON.stringify(defaultPacks[p.id].questions || []) : '';
           return JSON.stringify(p.questions || []) !== defQ;
         });
         for (const pack of packsToPush) {
@@ -4914,6 +5660,78 @@
 
       if (App.role === 'HOST') {
         bindHostWorkspaceLiveSync();
+        await ensureAutoProvisioned50Session();
+      }
+    }
+
+    const STORAGE_AUTO_SESS50_KEY = 'qurancbt_auto_sess50_v1';
+    let autoSess50InFlight = false;
+
+    async function ensureAutoProvisioned50Session(options = {}) {
+      if (App.role !== 'HOST' || !App.adminToken || !QUIZ_PACKS.sq_pack_50) return false;
+      if (!Array.isArray(App.sessions) || App.sessions.length === 0) return false;
+
+      if (App.sessions.some(s => s && s.room && s.room.packId === 'sq_pack_50')) {
+        try { localStorage.setItem(STORAGE_AUTO_SESS50_KEY, '1'); } catch (e) {}
+        return false;
+      }
+      if (!options.force) {
+        try {
+          if (localStorage.getItem(STORAGE_AUTO_SESS50_KEY) === '1') return false;
+        } catch (e) {}
+      }
+      if (autoSess50InFlight) return false;
+      autoSess50InFlight = true;
+
+      try {
+        const pin = await allocateUniqueRoomPin();
+        if (App.role !== 'HOST' || !Array.isArray(App.sessions)) return false;
+        if (App.sessions.some(s => s && s.room && s.room.packId === 'sq_pack_50')) {
+          try { localStorage.setItem(STORAGE_AUTO_SESS50_KEY, '1'); } catch (e) {}
+          return false;
+        }
+        const nextNum = App.sessions.length + 1;
+        const newSess = createHostSessionEntry({
+          id: 'sess50_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+          label: `Sesi ${nextNum} (50 Soal)`,
+          packId: 'sq_pack_50',
+          timePerQuestion: 3600,
+          objPoints: 1.5,
+          isianPoints: 4,
+          pin,
+          phase: 'LOBBY'
+        });
+
+        App.sessions.push(newSess);
+        try { localStorage.setItem(STORAGE_AUTO_SESS50_KEY, '1'); } catch (e) {}
+
+        const shouldFocus = options.focus !== false && App.screen !== 'HOST_QUESTION';
+        if (shouldFocus) {
+          App.activeSessionId = newSess.id;
+          syncAppRoomWithActiveSession();
+          if (App.screen === 'HOST_LOBBY' || App.screen === 'HOST_FINAL') {
+            App.screen = 'HOST_LOBBY';
+          }
+        } else {
+          syncAppRoomWithActiveSession();
+        }
+
+        syncRoomToAll({ cloud: true }, newSess);
+        bindHostFirestorePlayers(newSess.room.pin);
+        saveHostRoomState({ immediateCloud: true });
+
+        if (App.screen && App.screen.startsWith('HOST_')) {
+          render();
+        }
+        showToast(
+          `Sesi baru "${newSess.label}" (40 Objektif + 10 Isian, maks 100 poin) siap digunakan dengan PIN ${newSess.room.pin}.`,
+          'success'
+        );
+        return true;
+      } catch (err) {
+        return false;
+      } finally {
+        autoSess50InFlight = false;
       }
     }
 
@@ -5031,6 +5849,7 @@
                 if (App.sessions.length > 1) {
                   showToast(`Sinkron lintas perangkat aktif · ${App.sessions.length} sesi (${App.sessions.map(s => s.label).join(', ')}) dimuat dengan PIN yang sama.`, 'info');
                 }
+                ensureAutoProvisioned50Session().catch(() => {});
                 return;
               }
             }
@@ -5050,6 +5869,7 @@
             if (App.sessions.length > 1) {
               showToast(`Berhasil memulihkan & menyinkronkan ${App.sessions.length} sesi ujian (${App.sessions.map(s => s.label).join(', ')}).`, 'info');
             }
+            ensureAutoProvisioned50Session().catch(() => {});
             return;
           }
         }
@@ -5061,6 +5881,7 @@
             if (App.sessions.length > 1) {
               showToast(`Berhasil memulihkan ${App.sessions.length} sesi ujian dari server/cloud.`, 'info');
             }
+            ensureAutoProvisioned50Session().catch(() => {});
             return;
           }
         }
@@ -5092,6 +5913,7 @@
       pushLocalCustomContentToWorkspace({ pushStudents: true }).catch(() => {});
       bindHostWorkspaceLiveSync();
       render();
+      ensureAutoProvisioned50Session().catch(() => {});
     }
 
     /* ============================================================================
@@ -6982,6 +7804,9 @@
       if (!QUIZ_PACKS[packId]) return;
       App.room.packId = packId;
       App.room.questions = prepareQuestions(packId);
+      const defaults = getDefaultScoringForPack(packId);
+      App.room.objPoints = defaults.objPoints;
+      App.room.isianPoints = defaults.isianPoints;
       syncRoomToAll({ cloud: true });
       render();
     }
@@ -7059,7 +7884,10 @@
         nextIsian = Math.round((100 / cfg.isianCount) * 100) / 100;
       } else if (cfg.objCount > 0 && cfg.isianCount > 0) {
         // Beri bobot soal isian 2.5x jika proporsional (seperti 50 obj + 20 isian = 100), atau hitung rata-rata seimbang = 100
-        if (cfg.objCount === 50 && cfg.isianCount === 20) {
+        if (cfg.objCount === 40 && cfg.isianCount === 10) {
+          nextObj = 1.5;
+          nextIsian = 4;
+        } else if (cfg.objCount === 50 && cfg.isianCount === 20) {
           nextObj = 1;
           nextIsian = 2.5;
         } else {
@@ -7600,7 +8428,7 @@
     }
 
     function editorDeleteCustomPack(packId) {
-      if (!packId || packId === 'sq_pack1' || !QUIZ_PACKS[packId]) return;
+      if (!packId || isBuiltInPackId(packId) || !QUIZ_PACKS[packId]) return;
       const pack = QUIZ_PACKS[packId];
       openModal(
         `Hapus Paket "${pack.title}"?`,
@@ -12069,6 +12897,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <label class="block text-xs font-extrabold uppercase tracking-wider text-slate-600">⚖️ Pengaturan Nilai per Soal (Objektif &amp; Isian)</label>
                       <div class="flex flex-wrap gap-1.5">
+                        <button type="button" onclick="hostApplyNewSessionScoringPreset(1.5, 4)" class="px-2 py-1 rounded-lg bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1,5 · Isian 4</button>
                         <button type="button" onclick="hostApplyNewSessionScoringPreset(1.25, 2.5)" class="px-2 py-1 rounded-lg bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1,25 · Isian 2,5</button>
                         <button type="button" onclick="hostApplyNewSessionScoringPreset(1, 4)" class="px-2 py-1 rounded-lg bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1 · Isian 4</button>
                         <button type="button" onclick="hostApplyNewSessionScoringPreset(1, 2.5)" class="px-2 py-1 rounded-lg bg-white hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1 · Isian 2,5</button>
@@ -12382,6 +13211,7 @@
                       </div>
                     </div>
                     <div class="flex flex-wrap gap-1.5">
+                      <button type="button" onclick="hostApplyScoringPreset(1.5, 4)" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1,5 · Isian 4</button>
                       <button type="button" onclick="hostApplyScoringPreset(1.25, 2.5)" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1,25 · Isian 2,5</button>
                       <button type="button" onclick="hostApplyScoringPreset(1, 4)" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1 · Isian 4</button>
                       <button type="button" onclick="hostApplyScoringPreset(1, 2.5)" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition tabular-nums">Obj 1 · Isian 2,5</button>
@@ -13287,9 +14117,9 @@
               <button onclick="editorExportJsonQuestions()" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition">
                 📤 Export JSON
               </button>
-              ${pack.id === 'sq_pack1' ? `
+              ${isBuiltInPackId(pack.id) ? `
                 <button onclick="editorRestoreDefaultPack()" class="px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-bold transition">
-                  🔄 Pulihkan 70 Soal Bawaan
+                  🔄 Pulihkan ${pack.id === 'sq_pack_50' ? '50' : '70'} Soal Bawaan
                 </button>
               ` : `
                 <button type="button" onclick="editorDeleteCustomPack('${escapeHtml(pack.id)}')" class="px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold transition">
@@ -14999,7 +15829,15 @@
 
       const savedHost = loadHostRoomState();
       if (savedHost && Array.isArray(savedHost.sessions) && savedHost.sessions.length > 0) {
-        return hydrateHostSessionsFromSaved(savedHost, { preferPhaseScreen: false, skipCloudSync: true });
+        const hydrated = hydrateHostSessionsFromSaved(savedHost, { preferPhaseScreen: false, skipCloudSync: true });
+        if (hydrated) {
+          setTimeout(() => {
+            if (App.role === 'HOST' && Array.isArray(App.sessions) && App.sessions.length > 0) {
+              ensureAutoProvisioned50Session().catch(() => {});
+            }
+          }, 2200);
+        }
+        return hydrated;
       }
 
       // Dosen sudah login tapi belum membuka ruang -> tetap di tab Dosen (terautentikasi)
