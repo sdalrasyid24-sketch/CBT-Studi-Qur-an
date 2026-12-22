@@ -3282,6 +3282,66 @@ class QuranCbtFirebaseBridge {
     XLSX.writeFile(workbook, 'Template_Data_Mahasiswa_QuranCBT.xlsx');
   }
 
+  downloadExamReportXlsx(params: {
+    filename: string;
+    sheetName?: string;
+    headers: string[];
+    rows: (string | number)[][];
+    summaryRows?: (string | number)[][];
+    textColIndices?: number[];
+  }): void {
+    const headers = Array.isArray(params.headers) ? params.headers : [];
+    const dataRows = Array.isArray(params.rows) ? params.rows : [];
+    const aoa: (string | number)[][] = [headers, ...dataRows];
+    const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+
+    // Paksa kolom teks tertentu (misalnya NIM dan PIN) bertipe string agar nol di depan tidak hilang di Excel
+    const textCols = new Set(Array.isArray(params.textColIndices) ? params.textColIndices : []);
+    if (textCols.size > 0) {
+      for (let r = 1; r < aoa.length; r++) {
+        textCols.forEach((c) => {
+          const addr = XLSX.utils.encode_cell({ r, c });
+          const cell = worksheet[addr];
+          if (cell && cell.v !== undefined && cell.v !== null) {
+            cell.t = 's';
+            cell.v = String(cell.v);
+            cell.z = '@';
+          }
+        });
+      }
+    }
+
+    // Hitung lebar kolom otomatis agar rapi saat dibuka di Microsoft Excel
+    worksheet['!cols'] = headers.map((hdr, colIdx) => {
+      let maxLen = String(hdr || '').length;
+      for (let r = 0; r < dataRows.length; r++) {
+        const val = dataRows[r] && dataRows[r][colIdx];
+        const len = String(val ?? '').length;
+        if (len > maxLen) maxLen = len;
+      }
+      return { wch: Math.max(10, Math.min(42, maxLen + 4)) };
+    });
+
+    const workbook = XLSX.utils.book_new();
+    const cleanSheetName = String(params.sheetName || 'Rekap Nilai')
+      .replace(/[\\/?*[\]:]/g, ' ')
+      .trim()
+      .slice(0, 31) || 'Rekap Nilai';
+    XLSX.utils.book_append_sheet(workbook, worksheet, cleanSheetName);
+
+    if (Array.isArray(params.summaryRows) && params.summaryRows.length > 0) {
+      const summarySheet = XLSX.utils.aoa_to_sheet(params.summaryRows);
+      summarySheet['!cols'] = [{ wch: 24 }, { wch: 48 }];
+      XLSX.utils.book_append_sheet(workbook, summarySheet, 'Info Sesi');
+    }
+
+    const baseName = String(params.filename || 'laporan_nilai_cbt')
+      .replace(/\.xlsx$/i, '')
+      .replace(/[<>:"/\\|?*]+/g, '_')
+      .trim() || 'laporan_nilai_cbt';
+    XLSX.writeFile(workbook, `${baseName}.xlsx`);
+  }
+
   // =========================================================================
   // Cross-Device Shared Host Workspace Sync (/hostWorkspaces/{workspaceId})
   // Ensures identical PINs, sessions, packs, questions, and students across

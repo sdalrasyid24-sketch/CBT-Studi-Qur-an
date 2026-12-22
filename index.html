@@ -7218,50 +7218,91 @@
       copyTextToClipboard(text, 'Rekap arsip nilai CBT');
     }
 
-    async function hostDownloadExamResultCsv(resultId) {
+    async function hostDownloadExamResultXlsx(resultId) {
       const summary = (App.examResults && App.examResults.list || []).find(r => r.id === resultId);
       if (!summary) return;
+      const fb = window.QuranCbtFirebase || (typeof waitForFirebaseBridge === 'function' ? await waitForFirebaseBridge(2000) : null);
+      if (!fb || typeof fb.downloadExamReportXlsx !== 'function') {
+        showToast('Modul Excel (.xlsx) sedang dimuat, silakan coba sesaat lagi.', 'warn');
+        return;
+      }
       let entries = App.examResults.entriesById[resultId];
-      if (!Array.isArray(entries) && window.QuranCbtFirebase && typeof window.QuranCbtFirebase.loadHostExamResultEntries === 'function') {
-        entries = await window.QuranCbtFirebase.loadHostExamResultEntries(resultId).catch(() => []);
+      if (!Array.isArray(entries) && typeof fb.loadHostExamResultEntries === 'function') {
+        entries = await fb.loadHostExamResultEntries(resultId).catch(() => []);
         App.examResults.entriesById[resultId] = entries;
       }
       const list = Array.isArray(entries) ? entries : [];
       const totalQ = Math.max(1, Number(summary.totalQuestions) || 1);
-      const csvEscape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-      const rows = [
-        ['Peringkat', 'NIM', 'Nama Mahasiswa', 'Kelas / Prodi', 'Terjawab', 'Benar', 'Total Soal', `Nilai CBT (Maks ${formatScoreNum(summary.maxScore)})`, 'Bobot Objektif', 'Bobot Isian', 'Status', 'PIN', 'Sesi']
+      const objPts = sanitizePointWeight(summary.objPoints, 1);
+      const isianPts = sanitizePointWeight(summary.isianPoints, 2.5);
+      const maxScore = roundScore2Client(summary.maxScore || 100) || 100;
+
+      const headers = [
+        'Peringkat',
+        'NIM',
+        'Nama Mahasiswa',
+        'Kelas / Prodi',
+        'Terjawab',
+        'Objektif Benar',
+        'Isian Benar',
+        'Total Benar',
+        'Total Soal',
+        `Nilai CBT (Maks ${formatScoreNum(maxScore)})`,
+        'Koreksi Isian',
+        'Status',
+        'PIN Sesi',
+        'Nama Sesi'
       ];
-      list.forEach((e, idx) => {
-        rows.push([
+
+      const rows = list.map((e, idx) => {
+        const stats = recomputeIsianGradingStats(e, objPts, isianPts);
+        const ovCount = stats.overriddenCount || getIsianOverrideCount(e);
+        const hasTranscript = stats.isianTotal > 0;
+        return [
           idx + 1,
-          e.nim || '-',
-          e.name,
-          e.className || '-',
+          String(e.nim || '-'),
+          String(e.name || 'Mahasiswa'),
+          String(e.className || '-'),
           Math.min(totalQ, Math.max(0, Number(e.answeredCount) || 0)),
-          Number(e.correctCount) || 0,
+          stats.objCorrectCount,
+          hasTranscript ? stats.isianCorrect : (Number(e._legacyAutoIsianCount) || 0),
+          Number(e.correctCount) || stats.correctCount,
           totalQ,
           roundScore2Client(e.score),
-          summary.objPoints,
-          summary.isianPoints,
+          ovCount > 0 ? `${ovCount} soal dikoreksi` : 'Auto',
           e.submitted ? 'Selesai' : 'Belum Kumpul',
-          summary.pin,
-          summary.sessionLabel
-        ]);
+          String(summary.pin || '-'),
+          String(summary.sessionLabel || 'Sesi Ujian')
+        ];
       });
-      const csvContent = '\uFEFF' + rows.map(r => r.map(csvEscape).join(',')).join('\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      const safeLabel = String(summary.sessionLabel || 'sesi').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 28);
-      a.download = `arsip_nilai_${safeLabel}_${summary.pin}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Arsip nilai CBT (.csv) berhasil diunduh!', 'success');
+
+      const summaryRows = [
+        ['Judul Paket Soal', String(summary.packTitle || 'CBT Studi Qur\'an')],
+        ['Nama Sesi', String(summary.sessionLabel || '-')],
+        ['PIN Sesi', String(summary.pin || '-')],
+        ['Total Soal', totalQ],
+        ['Bobot Objektif per Soal', objPts],
+        ['Bobot Isian per Soal', isianPts],
+        ['Nilai Maksimum', maxScore],
+        ['Total Peserta', Number(summary.participantCount) || list.length],
+        ['Selesai Mengumpulkan', Number(summary.submittedCount) || list.filter(e => e && e.submitted).length],
+        ['Rata-rata Nilai', roundScore2Client(summary.averageScore)],
+        ['Nilai Tertinggi', roundScore2Client(summary.highestScore)],
+        ['Waktu Selesai', formatExamArchiveDate(summary.finishedAt)]
+      ];
+
+      const safeLabel = String(summary.sessionLabel || 'sesi').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 28) || 'sesi';
+      fb.downloadExamReportXlsx({
+        filename: `arsip_nilai_${safeLabel}_${summary.pin || 'hasil'}.xlsx`,
+        sheetName: 'Rekap Nilai',
+        headers,
+        rows,
+        summaryRows,
+        textColIndices: [1, 12]
+      });
+      showToast('Arsip nilai CBT (.xlsx) berhasil diunduh!', 'success');
     }
+    const hostDownloadExamResultCsv = hostDownloadExamResultXlsx;
 
     function hostDeleteExamResultArchive(resultId) {
       const summary = (App.examResults && App.examResults.list || []).find(r => r.id === resultId);
@@ -11903,8 +11944,8 @@
               </div>
 
               <div class="flex flex-wrap gap-2">
-                <button onclick="downloadFinalReportCsv()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold transition shadow-sm">
-                  📥 Unduh CSV Nilai
+                <button onclick="downloadFinalReportXlsx()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold transition shadow-sm">
+                  📥 Unduh Excel (.xlsx)
                 </button>
                 <button onclick="copyFinalReport()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs sm:text-sm font-bold transition">
                   📋 Salin Rekap
@@ -12279,45 +12320,94 @@
       copyTextToClipboard(text, 'Rekap nilai CBT');
     }
 
-    function downloadFinalReportCsv() {
+    async function downloadFinalReportXlsx() {
+      const fb = window.QuranCbtFirebase || (typeof waitForFirebaseBridge === 'function' ? await waitForFirebaseBridge(2000) : null);
+      if (!fb || typeof fb.downloadExamReportXlsx !== 'function') {
+        showToast('Modul Excel (.xlsx) sedang dimuat, silakan coba sesaat lagi.', 'warn');
+        return;
+      }
       const sorted = getSortedPlayers();
       const scoring = getRoomScoringConfig(App.room);
       const totalQ = Math.max(1, App.room.questions.length || App.room.totalQuestions || 0);
       const pack = QUIZ_PACKS[App.room.packId];
+      const packTitle = (pack && pack.title) || App.room.packTitle || 'CBT Studi Qur\'an';
       const packSlug = (pack && pack.id) || 'studi_quran';
-      const csvEscape = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-      const rows = [
-        ['Peringkat', 'NIM', 'Nama Mahasiswa', 'Kelas / Prodi', 'Terjawab', 'Benar', 'Total Soal', `Nilai CBT (Maks ${formatScoreNum(scoring.maxScore)})`, 'Bobot Objektif', 'Bobot Isian', 'Status']
+      const activeSess = getActiveHostSession();
+      const sessionLabel = (activeSess && activeSess.label) || 'Sesi CBT';
+
+      const headers = [
+        'Peringkat',
+        'NIM',
+        'Nama Mahasiswa',
+        'Kelas / Prodi',
+        'Terjawab',
+        'Objektif Benar',
+        'Isian Benar',
+        'Total Benar',
+        'Total Soal',
+        `Nilai CBT (Maks ${formatScoreNum(scoring.maxScore)})`,
+        'Koreksi Isian',
+        'Status',
+        'PIN Sesi',
+        'Nama Sesi'
       ];
-      sorted.forEach((p, idx) => {
+
+      const rows = sorted.map((p, idx) => {
         const nilai = getPlayerDisplayScore(p, App.room);
         const ans = Math.min(totalQ, Math.max(0, Number(p.answeredCount) || 0));
-        rows.push([
+        const stats = recomputeIsianGradingStats(p, scoring.objPoints, scoring.isianPoints);
+        const ovCount = stats.overriddenCount || getIsianOverrideCount(p);
+        const hasTranscript = stats.isianTotal > 0;
+        return [
           idx + 1,
-          p.nim || '-',
-          p.name,
-          p.className || '-',
+          String(p.nim || '-'),
+          String(p.name || 'Mahasiswa'),
+          String(p.className || '-'),
           ans,
-          p.correctCount || 0,
+          stats.objCorrectCount,
+          hasTranscript ? stats.isianCorrect : (Number(p._legacyAutoIsianCount) || 0),
+          Number(p.correctCount) || stats.correctCount,
           totalQ,
           nilai,
-          scoring.objPoints,
-          scoring.isianPoints,
-          p.submitted ? 'Selesai' : 'Belum Kumpul'
-        ]);
+          ovCount > 0 ? `${ovCount} soal dikoreksi` : 'Auto',
+          p.submitted ? 'Selesai' : 'Belum Kumpul',
+          String(App.room.pin || '-'),
+          String(sessionLabel)
+        ];
       });
-      const csvContent = '\uFEFF' + rows.map(r => r.map(csvEscape).join(',')).join('\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `rekap_cbt_${packSlug}_${App.room.pin || 'hasil'}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Rekap nilai CBT (.csv) berhasil diunduh!', 'success');
+
+      const scoreVals = sorted.map(p => getPlayerDisplayScore(p, App.room));
+      const highestScore = scoreVals.length > 0 ? Math.max(...scoreVals) : 0;
+      const avgScore = scoreVals.length > 0
+        ? roundScore2Client(scoreVals.reduce((acc, v) => acc + v, 0) / scoreVals.length)
+        : 0;
+
+      const summaryRows = [
+        ['Judul Paket Soal', String(packTitle)],
+        ['Nama Sesi', String(sessionLabel)],
+        ['PIN Sesi', String(App.room.pin || '-')],
+        ['Total Soal', totalQ],
+        ['Bobot Objektif per Soal', scoring.objPoints],
+        ['Bobot Isian per Soal', scoring.isianPoints],
+        ['Nilai Maksimum', scoring.maxScore],
+        ['Total Peserta', sorted.length],
+        ['Selesai Mengumpulkan', sorted.filter(p => p && p.submitted).length],
+        ['Rata-rata Nilai', avgScore],
+        ['Nilai Tertinggi', highestScore],
+        ['Waktu Unduh', formatExamArchiveDate(Date.now())]
+      ];
+
+      fb.downloadExamReportXlsx({
+        filename: `rekap_cbt_${packSlug}_${App.room.pin || 'hasil'}.xlsx`,
+        sheetName: 'Rekap Nilai',
+        headers,
+        rows,
+        summaryRows,
+        textColIndices: [1, 12]
+      });
+      showToast('Rekap nilai CBT (.xlsx) berhasil diunduh!', 'success');
     }
+    const downloadFinalReportCsv = downloadFinalReportXlsx;
 
     function escapeHtml(str) {
       return String(str)
@@ -14178,8 +14268,8 @@
                       </p>
                     </div>
                     <div class="flex flex-wrap gap-2 shrink-0">
-                      <button type="button" onclick="hostDownloadExamResultCsv('${escapeHtml(selected.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow-xs">
-                        📥 Unduh CSV
+                      <button type="button" onclick="hostDownloadExamResultXlsx('${escapeHtml(selected.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow-xs">
+                        📥 Unduh Excel (.xlsx)
                       </button>
                       <button type="button" onclick="hostCopyExamResultReport('${escapeHtml(selected.id)}')" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-bold transition">
                         📋 Salin Rekap
